@@ -199,6 +199,7 @@ export default function Kitchen() {
     const [drawerKot, setDrawerKot] = useState(null);
     const [isDrawerOpen, setIsDrawerOpen] = useState(false);
     const [isSubmittingAssignment, setIsSubmittingAssignment] = useState(false);
+    const [dispatchingItemId, setDispatchingItemId] = useState(null);
 
     // Item-level assignment modal states
     const [reassignModalData, setReassignModalData] = useState(null); // { item, kot }
@@ -763,10 +764,12 @@ export default function Kitchen() {
 
     const handleAssignItem = async (itemId, chefId) => {
         setIsSubmittingAssignment(true);
+        setDispatchingItemId(itemId);
         try {
             const res = await api.post(`/owner/${restaurantId}/kitchen/items/${itemId}/assign`, { chefId });
             if (res.data?.ok) {
                 showToast("Item assigned successfully", "success");
+                setSelectedUnassignedItemIds((prev) => prev.filter((id) => id !== itemId));
                 await Promise.all([loadKots({ silent: true }), loadWorkload()]);
                 // Update active drawer kot items
                 setDrawerKot((prev) => {
@@ -778,11 +781,15 @@ export default function Kitchen() {
                     );
                     return { ...prev, items };
                 });
+                return true;
             }
+            return false;
         } catch (err) {
             showToast(err?.response?.data?.message || "Failed to assign item", "error");
+            return false;
         } finally {
             setIsSubmittingAssignment(false);
+            setDispatchingItemId((prev) => (prev === itemId ? null : prev));
         }
     };
 
@@ -794,9 +801,12 @@ export default function Kitchen() {
                 showToast(`Assigned ${res.data.count} items`, "success");
                 await Promise.all([loadKots({ silent: true }), loadWorkload()]);
                 setIsDrawerOpen(false);
+                return true;
             }
+            return false;
         } catch (err) {
             showToast(err?.response?.data?.message || "Failed to assign items", "error");
+            return false;
         } finally {
             setIsSubmittingAssignment(false);
         }
@@ -910,7 +920,7 @@ export default function Kitchen() {
 
     // Total Chef Capacity and Kitchen Utilization
     const totalCapacity = useMemo(() => {
-        return (workload.chefs || []).reduce((acc, c) => acc + (Number(c.capacity) || 10), 0) || 10;
+        return (workload.chefs || []).reduce((acc, c) => acc + (Number(c.capacity) || 10), 0);
     }, [workload.chefs]);
 
     const totalAssignedItems = useMemo(() => {
@@ -918,7 +928,8 @@ export default function Kitchen() {
     }, [workload.chefs]);
 
     const kitchenUtilizationPercent = useMemo(() => {
-        return Math.min(100, Math.round((totalAssignedItems / Math.max(1, totalCapacity)) * 100));
+        if (totalCapacity <= 0) return 0;
+        return Math.min(100, Math.round((totalAssignedItems / totalCapacity) * 100));
     }, [totalAssignedItems, totalCapacity]);
 
     // Quick Bulk Assignment state & handler
@@ -926,7 +937,17 @@ export default function Kitchen() {
     const [bulkTargetChefId, setBulkTargetChefId] = useState("");
     const [isBulkAssigning, setIsBulkAssigning] = useState(false);
 
+    // Prune stale selected IDs whenever unassigned items change
+    useEffect(() => {
+        const validIds = new Set(unassignedItemsList.map((it) => it.id));
+        setSelectedUnassignedItemIds((prev) => {
+            const next = prev.filter((id) => validIds.has(id));
+            return next.length === prev.length ? prev : next;
+        });
+    }, [unassignedItemsList]);
+
     const handleQuickBulkAssign = async () => {
+        if (isBulkAssigning) return;
         if (!bulkTargetChefId) {
             showToast("Please select a target chef to assign to", "warning");
             return;
@@ -937,11 +958,11 @@ export default function Kitchen() {
         }
         setIsBulkAssigning(true);
         try {
-            await handleBulkAssign(selectedUnassignedItemIds, Number(bulkTargetChefId));
-            setSelectedUnassignedItemIds([]);
-            setBulkTargetChefId("");
-        } catch (err) {
-            showToast(err?.message || "Failed to bulk assign items", "error");
+            const ok = await handleBulkAssign(selectedUnassignedItemIds, Number(bulkTargetChefId));
+            if (ok) {
+                setSelectedUnassignedItemIds([]);
+                setBulkTargetChefId("");
+            }
         } finally {
             setIsBulkAssigning(false);
         }
@@ -1014,7 +1035,7 @@ export default function Kitchen() {
     // Quick Metrics
     const metrics = useMemo(() => {
         const list = Array.isArray(kots) ? kots : [];
-        const newCount = list.filter((k) => ["PENDING", "ACCEPTED", "PRINTED"].includes(k.status)).length;
+        const newCount = list.filter((k) => ["PENDING", "ACCEPTED", "PRINTED", "PRINT_FAILED"].includes(k.status)).length;
         const prepCount = list.filter((k) => k.status === "PREPARING").length;
         const readyCount = list.filter((k) => k.status === "READY").length;
         const urgentCount = list.filter((k) => k.priority === "URGENT" && k.status !== "SERVED" && k.status !== "CANCELLED").length;
@@ -1023,7 +1044,7 @@ export default function Kitchen() {
         let overdueCount = 0;
         let delayedItemsCount = 0;
         list.forEach((k) => {
-            if (["PENDING", "ACCEPTED", "PRINTED"].includes(k.status)) {
+            if (["PENDING", "ACCEPTED", "PRINTED", "PRINT_FAILED"].includes(k.status)) {
                 pendingItemsCount += (k.items || []).filter((it) => it.status !== "CANCELLED" && it.status !== "SERVED").length;
             }
             if (k.status !== "SERVED" && k.status !== "CANCELLED") {
@@ -1892,6 +1913,7 @@ export default function Kitchen() {
 
                                                         <button
                                                             type="button"
+                                                            disabled={dispatchingItemId === it.id}
                                                             onClick={() => {
                                                                 if (bulkTargetChefId) {
                                                                     handleAssignItem(it.id, Number(bulkTargetChefId));
@@ -1901,10 +1923,10 @@ export default function Kitchen() {
                                                                     else showToast("Select a chef or open KOT drawer", "info");
                                                                 }
                                                             }}
-                                                            className="inline-flex items-center justify-center gap-1 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold px-3 py-2 text-xs min-h-[44px] transition shadow-xs"
+                                                            className="inline-flex items-center justify-center gap-1 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold px-3 py-2 text-xs min-h-[44px] disabled:opacity-50 transition shadow-xs"
                                                         >
-                                                            <UserCheck size={14} />
-                                                            Dispatch
+                                                            {dispatchingItemId === it.id ? <LoaderCircle size={14} className="animate-spin" /> : <UserCheck size={14} />}
+                                                            {dispatchingItemId === it.id ? "Dispatching..." : "Dispatch"}
                                                         </button>
                                                     </div>
                                                 </div>
@@ -2003,6 +2025,7 @@ export default function Kitchen() {
                                                             <td className="py-2.5 px-3 text-right">
                                                                 <button
                                                                     type="button"
+                                                                    disabled={dispatchingItemId === it.id}
                                                                     onClick={() => {
                                                                         if (bulkTargetChefId) {
                                                                             handleAssignItem(it.id, Number(bulkTargetChefId));
@@ -2012,9 +2035,10 @@ export default function Kitchen() {
                                                                             else showToast("Select a chef or open KOT drawer", "info");
                                                                         }
                                                                     }}
-                                                                    className="inline-flex items-center gap-1 rounded bg-orange-100 hover:bg-orange-200 text-orange-800 font-bold px-2 py-0.5 text-[11px] transition"
+                                                                    className="inline-flex items-center gap-1 rounded bg-orange-100 hover:bg-orange-200 text-orange-800 font-bold px-2 py-0.5 text-[11px] disabled:opacity-50 transition"
                                                                 >
-                                                                    Dispatch
+                                                                    {dispatchingItemId === it.id && <LoaderCircle size={11} className="animate-spin" />}
+                                                                    {dispatchingItemId === it.id ? "Dispatching..." : "Dispatch"}
                                                                 </button>
                                                             </td>
                                                         </tr>
@@ -2144,8 +2168,18 @@ export default function Kitchen() {
                     {/* Main KDS Columns View */}
                     <main className="p-4 sm:p-6 max-w-7xl mx-auto w-full min-w-0">
                         {error && (
-                            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
-                                {error}
+                            <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+                                <span>{error}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        loadKots();
+                                        loadWorkload();
+                                    }}
+                                    className="rounded-lg border border-red-300 bg-white px-2.5 py-1 font-bold text-red-700 hover:bg-red-100 transition cursor-pointer"
+                                >
+                                    Retry
+                                </button>
                             </div>
                         )}
 
