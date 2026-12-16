@@ -197,7 +197,7 @@ export const assignWaiterToTable = async ({
 
     // Concurrency / Permission Guard:
     // Ordinary staff members cannot overwrite an existing server's table assignment without Owner/Manager authorization or force flag
-    if (isReassignment && actor && actor.role !== "OWNER" && actor.role !== "MANAGER" && !actor.force) {
+    if (isReassignment && actor && actor.role !== "OWNER" && actor.role !== "MANAGER" && actor.role !== "SUPER_ADMIN" && !actor.force) {
         throw new Error(`Table ${table.tableNo} is already assigned to ${table.assignedWaiterName || 'another server'}. Manager/Owner re-assignment required.`);
     }
 

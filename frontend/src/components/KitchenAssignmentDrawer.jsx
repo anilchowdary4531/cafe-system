@@ -260,7 +260,7 @@ export default function KitchenAssignmentDrawer({
                         type="button"
                         onClick={() => handleSingleAssign(item.id, true)}
                         disabled={isSubmitting}
-                        className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 px-2 py-1 rounded transition"
+                        className="text-[11px] font-semibold text-orange-600 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-950/40 px-2 py-1 rounded transition"
                       >
                         Reassign
                       </button>

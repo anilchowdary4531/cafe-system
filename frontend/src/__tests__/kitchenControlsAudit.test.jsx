@@ -34,6 +34,7 @@ vi.mock("../utils/soundPlayer", () => ({
 
 const sampleChefs = [
     { chefId: 21, chefName: "Chef Aarav", designation: "Line Chef", assigned: 2, preparing: 1, ready: 1, capacity: 10 },
+    { chefId: 22, chefName: "Chef Meera", designation: "Tandoor Chef", assigned: 1, preparing: 1, ready: 0, capacity: 10 },
 ];
 
 const sampleKots = [
@@ -168,5 +169,74 @@ describe("Kitchen Page Controls Audit", () => {
         setupMocks();
         fireEvent.click(screen.getByRole("button", { name: /Retry/i }));
         expect(await screen.findByText("KOT-100")).toBeInTheDocument();
+    });
+
+    it("covers Select All, Deselect All, row checkbox toggle, chef change, bulk dispatch duplicate-click lock, and bulk dispatch success", async () => {
+        setupMocks();
+        render(
+            <MemoryRouter initialEntries={["/kitchen"]}>
+                <Kitchen />
+            </MemoryRouter>
+        );
+
+        expect(await screen.findByText("KOT-100")).toBeInTheDocument();
+
+        // 1. Click Select All -> all row checkboxes checked & count = 2
+        fireEvent.click(screen.getByRole("button", { name: /Select All/i }));
+        expect(screen.getByRole("button", { name: /BULK DISPATCH \(2\)/i })).toBeInTheDocument();
+        screen.getAllByLabelText("Select Paneer Tikka").forEach((cb) => expect(cb).toBeChecked());
+        screen.getAllByLabelText("Select Butter Naan").forEach((cb) => expect(cb).toBeChecked());
+
+        // 2. Deselect All clears all checkboxes & count = 0
+        fireEvent.click(screen.getByRole("button", { name: /Deselect All/i }));
+        expect(screen.getByRole("button", { name: /BULK DISPATCH \(0\)/i })).toBeDisabled();
+        screen.getAllByLabelText("Select Paneer Tikka").forEach((cb) => expect(cb).not.toBeChecked());
+
+        // 3. Select All again, then uncheck one item -> count = 1
+        fireEvent.click(screen.getByRole("button", { name: /Select All/i }));
+        fireEvent.click(screen.getAllByLabelText("Select Paneer Tikka")[0]);
+        expect(screen.getByRole("button", { name: /BULK DISPATCH \(1\)/i })).toBeDisabled();
+
+        // 4. Select chef 21, then change to chef 22 -> dropdown retains selection
+        const chefSelect = screen.getByDisplayValue("Select Target Chef...");
+        fireEvent.change(chefSelect, { target: { value: "21" } });
+        expect(chefSelect.value).toBe("21");
+        fireEvent.change(chefSelect, { target: { value: "22" } });
+        expect(chefSelect.value).toBe("22");
+
+        const bulkBtn = screen.getByRole("button", { name: /BULK DISPATCH \(1\)/i });
+        expect(bulkBtn).not.toBeDisabled();
+
+        // 5. Bulk Dispatch duplicate-click prevention & success flow
+        let resolveBulk;
+        api.post.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    resolveBulk = resolve;
+                })
+        );
+        fireEvent.click(bulkBtn);
+        fireEvent.click(bulkBtn);
+        expect(api.post).toHaveBeenCalledTimes(1);
+        expect(api.post).toHaveBeenCalledWith("/owner/1/kitchen/items/bulk-assign", { itemIds: [2], chefId: 22 });
+
+        setupMocks({
+            kots: [
+                {
+                    ...sampleKots[0],
+                    items: [
+                        { id: 1, itemName: "Paneer Tikka", qty: 1, status: "PENDING", assignedChefId: null },
+                        { id: 2, itemName: "Butter Naan", qty: 2, status: "PENDING", assignedChefId: 22, assignedChefName: "Chef Meera" },
+                    ],
+                },
+            ],
+        });
+        resolveBulk({ data: { ok: true, count: 1 } });
+
+        await waitFor(() => {
+            expect(screen.getByRole("button", { name: /BULK DISPATCH \(0\)/i })).toBeDisabled();
+        });
+        expect(chefSelect.value).toBe("");
+        expect(screen.getByText("1 items")).toBeInTheDocument();
     });
 });

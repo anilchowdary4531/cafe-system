@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import OwnerMenuButton from "../../components/OwnerMenuButton";
 import {
@@ -37,12 +37,74 @@ import { resolveEffectiveStaffRole } from "../../utils/staffRole";
 import { playNotificationSound } from "../../utils/soundPlayer";
 
 const STATUS_COLUMNS = ["PLACED", "PREPARING", "READY", "DELIVERED"];
+const STATUS_COLUMN_LABELS = {
+    PLACED: "PLACED",
+    PREPARING: "PREPARING",
+    READY_ESTIMATED: "READY (ESTIMATED)",
+    READY: "READY",
+    DELIVERED: "DELIVERED",
+};
 const KOT_STATUSES = ["ALL", "PENDING", "PREPARING", "READY", "SERVED", "DELIVERED", "CANCELLED"];
 
 const formatCurrency = (value) => {
     const number = Number(value || 0);
     if (Number.isNaN(number)) return "0.00";
     return number.toFixed(2);
+};
+
+const toValidPrice = (val) => {
+    if (val === null || val === undefined || val === "") return null;
+    const num = Number(val);
+    return Number.isFinite(num) ? num : null;
+};
+
+const resolveAuditItemPricing = (item, orderItems = []) => {
+    const qty = Math.max(1, Number(item?.qty ?? item?.quantity ?? 1) || 1);
+    const list = Array.isArray(orderItems) ? orderItems : [];
+    const itemNameLower = String(item?.itemName || item?.name || "").trim().toLowerCase();
+    const matchedOrderItem =
+        (item?.orderItemId != null && list.find((oi) => Number(oi?.id) === Number(item.orderItemId))) ||
+        list.find((oi) => {
+            const sameMenu =
+                item?.menuItemId != null && oi?.menuItemId != null && Number(item.menuItemId) === Number(oi.menuItemId);
+            const sameName = itemNameLower && String(oi?.itemName || oi?.name || "").trim().toLowerCase() === itemNameLower;
+            const sameVariant =
+                (item?.variantId ?? null) === (oi?.variantId ?? null) &&
+                String(item?.variantName || "").trim().toLowerCase() === String(oi?.variantName || "").trim().toLowerCase();
+            return (sameMenu && sameVariant) || (sameName && sameVariant);
+        }) ||
+        null;
+
+    const unitPrice =
+        toValidPrice(item?.unitPrice) ??
+        toValidPrice(item?.price) ??
+        toValidPrice(matchedOrderItem?.price) ??
+        (toValidPrice(matchedOrderItem?.total) != null && Number(matchedOrderItem?.qty || qty) > 0
+            ? Number((Number(matchedOrderItem.total) / Number(matchedOrderItem.qty || qty)).toFixed(2))
+            : null);
+
+    const lineTotal =
+        toValidPrice(item?.total) ??
+        toValidPrice(item?.totalPrice) ??
+        (matchedOrderItem && toValidPrice(matchedOrderItem.total) != null && Number(matchedOrderItem.qty ?? qty) === qty
+            ? Number(matchedOrderItem.total)
+            : unitPrice != null
+              ? Number((unitPrice * qty).toFixed(2))
+              : null);
+
+    const modifiers = Array.isArray(item?.selectedModifiers)
+        ? item.selectedModifiers
+        : Array.isArray(matchedOrderItem?.selectedModifiers)
+          ? matchedOrderItem.selectedModifiers
+          : [];
+
+    return {
+        qty,
+        unitPrice,
+        lineTotal,
+        variantName: item?.variantName ?? matchedOrderItem?.variantName ?? null,
+        modifiers,
+    };
 };
 
 const getMinutesSince = (isoDate) => {
@@ -101,7 +163,13 @@ const formatTimeOnly = (isoDate) => {
 
 const normalizeStatus = (status) => {
     const raw = String(status || "PLACED").toUpperCase();
-    const value = raw === "ACCEPTED" ? "PLACED" : (raw === "SERVED" ? "DELIVERED" : raw);
+    const value =
+        raw === "ACCEPTED" || raw === "PENDING"
+            ? "PLACED"
+            : raw === "SERVED"
+            ? "DELIVERED"
+            : raw;
+    if (value === "PARTIALLY_DELIVERED") return "PARTIALLY_DELIVERED";
     return STATUS_COLUMNS.includes(value) ? value : "PLACED";
 };
 
@@ -109,6 +177,8 @@ const statusPillClass = (status) => {
     switch (status) {
         case "READY":
             return "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30";
+        case "PARTIALLY_DELIVERED":
+            return "bg-orange-500/20 text-orange-400 border border-orange-500/30";
         case "PREPARING":
             return "bg-amber-500/20 text-amber-400 border border-amber-500/30";
         case "DELIVERED":
@@ -119,6 +189,56 @@ const statusPillClass = (status) => {
         default:
             return "bg-blue-500/20 text-blue-400 border border-blue-500/30";
     }
+};
+
+const getOrderEstimatedTiming = (order, nowMs = Date.now()) => {
+    const kotsList = Array.isArray(order?.kots) ? order.kots : [];
+    const rawOrderStatus = String(order?.status || "").toUpperCase();
+    const isConfirmedReadyOrDone = ["READY", "DELIVERED", "SERVED", "CANCELLED"].includes(rawOrderStatus);
+
+    const isEstimatedReady =
+        !isConfirmedReadyOrDone &&
+        kotsList.some((k) => String(k?.status || "").toUpperCase() === "READY_ESTIMATED");
+
+    let targetReadyMs = null;
+    for (const k of kotsList) {
+        if (k?.estimatedReadyAt) {
+            const ms = new Date(k.estimatedReadyAt).getTime();
+            if (Number.isFinite(ms)) {
+                targetReadyMs = targetReadyMs === null ? ms : Math.max(targetReadyMs, ms);
+            }
+        } else if (k?.startedAt && k?.estimatedPrepTimeMinutes) {
+            const startMs = new Date(k.startedAt).getTime();
+            if (Number.isFinite(startMs)) {
+                const ms = startMs + Number(k.estimatedPrepTimeMinutes) * 60000;
+                targetReadyMs = targetReadyMs === null ? ms : Math.max(targetReadyMs, ms);
+            }
+        }
+    }
+
+    const createdMs = order?.createdAt ? new Date(order.createdAt).getTime() : nowMs;
+    const elapsedMinutes = Number.isFinite(createdMs)
+        ? Math.max(0, Math.floor((nowMs - createdMs) / 60000))
+        : 0;
+
+    if (targetReadyMs === null) {
+        return {
+            isEstimatedReady,
+            hasEstimate: false,
+            remainingMinutes: null,
+            overdueMinutes: 0,
+            elapsedMinutes,
+        };
+    }
+
+    const diffMs = targetReadyMs - nowMs;
+    return {
+        isEstimatedReady,
+        hasEstimate: true,
+        remainingMinutes: diffMs > 0 ? Math.ceil(diffMs / 60000) : 0,
+        overdueMinutes: diffMs < 0 ? Math.floor(Math.abs(diffMs) / 60000) : 0,
+        elapsedMinutes,
+    };
 };
 
 const nextActionByStatus = (status) => {
@@ -146,11 +266,21 @@ export default function OwnerKitchenLive() {
     const [kots, setKots] = useState([]);
     const [stations, setStations] = useState([]);
     const [printers, setPrinters] = useState([]);
+    const [printLogs, setPrintLogs] = useState([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState("");
     const [lastSyncAt, setLastSyncAt] = useState(null);
     const [updatingOrderId, setUpdatingOrderId] = useState(null);
+    const inFlightOrderIdsRef = useRef(new Set());
+    const [kitchenConfig, setKitchenConfig] = useState({
+        mode: "DISPATCHER",
+        scope: "ITEMS",
+        defaultPrepMinutes: 15,
+        printServingMode: false,
+    });
+    const [updatingKitchenConfig, setUpdatingKitchenConfig] = useState(false);
+    const [nowMs, setNowMs] = useState(() => Date.now());
 
     // Filters for Live KOTs Tab
     const [liveQuery, setLiveQuery] = useState("");
@@ -273,7 +403,7 @@ export default function OwnerKitchenLive() {
         }
     };
 
-    // 4. Fetch Hardware Printers
+    // 4. Fetch Hardware Printers & Print Logs
     const loadHardwarePrinters = async () => {
         if (!restaurantId || isNaN(Number(restaurantId))) return;
         try {
@@ -285,12 +415,76 @@ export default function OwnerKitchenLive() {
         }
     };
 
+    const loadPrintLogs = async () => {
+        if (!restaurantId || isNaN(Number(restaurantId))) return;
+        try {
+            const res = await api.get(`/owner/${restaurantId}/kitchen/print-logs`);
+            const logsData = res?.data?.logs || [];
+            setPrintLogs(Array.isArray(logsData) ? logsData : []);
+        } catch (err) {
+            console.error("Failed to load print logs", err);
+        }
+    };
+
+    const loadKitchenConfig = async () => {
+        if (!restaurantId || isNaN(Number(restaurantId))) return;
+        try {
+            const res = await api.get(`/owner/${restaurantId}/kitchen/config`);
+            if (res?.data?.ok) {
+                setKitchenConfig({
+                    mode: res.data.mode || "DISPATCHER",
+                    scope: res.data.scope || "ITEMS",
+                    defaultPrepMinutes: Number(res.data.defaultPrepMinutes || 15),
+                    printServingMode: Boolean(res.data.printServingMode),
+                });
+            }
+        } catch (err) {
+            console.error("Failed to load kitchen config", err);
+        }
+    };
+
+    const handleTogglePrintServingMode = async () => {
+        if (!restaurantId || updatingKitchenConfig) return;
+        const nextPrintServingMode = !Boolean(kitchenConfig.printServingMode);
+        setUpdatingKitchenConfig(true);
+        try {
+            const res = await api.put(`/owner/${restaurantId}/kitchen/config`, {
+                printServingMode: nextPrintServingMode,
+            });
+            if (res?.data?.ok) {
+                const persisted = Boolean(res.data.printServingMode);
+                setKitchenConfig((prev) => ({
+                    ...prev,
+                    mode: res.data.mode || prev.mode,
+                    scope: res.data.scope || prev.scope,
+                    defaultPrepMinutes: Number(res.data.defaultPrepMinutes || prev.defaultPrepMinutes || 15),
+                    printServingMode: persisted,
+                }));
+                showToast({
+                    title: "Print-Based Order Serving Mode",
+                    message: persisted
+                        ? "Print-Based Order Serving Mode enabled."
+                        : "Print-Based Order Serving Mode disabled.",
+                    variant: "success",
+                });
+            }
+        } catch (err) {
+            showToast({
+                title: "Update Failed",
+                message: err?.response?.data?.message || "Failed to update Print-Based Order Serving Mode.",
+                variant: "error",
+            });
+        } finally {
+            setUpdatingKitchenConfig(false);
+        }
+    };
+
     const handleRefreshAll = async () => {
         setRefreshing(true);
         if (activeTab === "live" && liveView === "history") {
-            await Promise.all([loadHistoryKots({ silent: true }), loadHardwarePrinters()]);
+            await Promise.all([loadHistoryKots({ silent: true }), loadHardwarePrinters(), loadPrintLogs(), loadKitchenConfig()]);
         } else {
-            await Promise.all([loadLiveOrders({ silent: true }), loadKotHistory(), loadHardwarePrinters()]);
+            await Promise.all([loadLiveOrders({ silent: true }), loadKotHistory(), loadHardwarePrinters(), loadPrintLogs(), loadKitchenConfig()]);
         }
         setRefreshing(false);
         showToast({ title: "Refreshed", message: "Kitchen Operations data updated.", variant: "info" });
@@ -300,6 +494,8 @@ export default function OwnerKitchenLive() {
         loadLiveOrders();
         loadKotHistory();
         loadHardwarePrinters();
+        loadPrintLogs();
+        loadKitchenConfig();
     }, [restaurantId]);
 
     useEffect(() => {
@@ -404,50 +600,109 @@ export default function OwnerKitchenLive() {
             loadKotHistory();
         };
 
+        const handleKitchenConfigUpdated = (cfg) => {
+            if (cfg?.ok) {
+                setKitchenConfig((prev) => ({
+                    mode: cfg.mode || prev.mode,
+                    scope: cfg.scope || prev.scope,
+                    defaultPrepMinutes:
+                        Number(cfg.defaultPrepMinutes) > 0
+                            ? Number(cfg.defaultPrepMinutes)
+                            : prev.defaultPrepMinutes,
+                    printServingMode:
+                        typeof cfg.printServingMode === "boolean"
+                            ? cfg.printServingMode
+                            : prev.printServingMode,
+                }));
+            }
+        };
+
+        const handlePrintSync = () => {
+            loadKotHistory();
+            loadPrintLogs();
+        };
+
         socket.on("order:created", onCreated);
         socket.on("order:updated", onUpdated);
+        socket.on("order:cancelled", onUpdated);
+        socket.on("kot:cancelled", onKotUpdated);
         socket.on("kot:status_updated", onKotUpdated);
+        socket.on("kot:printed", handlePrintSync);
+        socket.on("kot:print_failed", handlePrintSync);
+        socket.on("kot:created", handlePrintSync);
         socket.on("kot:item_updated", handleKitchenItemSync);
         socket.on("kitchen:item_served", handleKitchenItemSync);
         socket.on("kitchen:item_ready", handleKitchenItemSync);
         socket.on("food:delivered", handleKitchenItemSync);
+        socket.on("kitchen.item.ready", handleKitchenItemSync);
+        socket.on("server.item.picked_up", handleKitchenItemSync);
+        socket.on("server.item.delivered", handleKitchenItemSync);
+        socket.on("order.status.updated", onUpdated);
+        socket.on("kitchen:config_updated", handleKitchenConfigUpdated);
         return () => {
             socket.off("order:created", onCreated);
             socket.off("order:updated", onUpdated);
+            socket.off("order:cancelled", onUpdated);
+            socket.off("kot:cancelled", onKotUpdated);
             socket.off("kot:status_updated", onKotUpdated);
+            socket.off("kot:printed", handlePrintSync);
+            socket.off("kot:print_failed", handlePrintSync);
+            socket.off("kot:created", handlePrintSync);
             socket.off("kot:item_updated", handleKitchenItemSync);
             socket.off("kitchen:item_served", handleKitchenItemSync);
             socket.off("kitchen:item_ready", handleKitchenItemSync);
             socket.off("food:delivered", handleKitchenItemSync);
+            socket.off("kitchen.item.ready", handleKitchenItemSync);
+            socket.off("server.item.picked_up", handleKitchenItemSync);
+            socket.off("server.item.delivered", handleKitchenItemSync);
+            socket.off("order.status.updated", onUpdated);
+            socket.off("kitchen:config_updated", handleKitchenConfigUpdated);
         };
     }, [socket]);
 
     const updateOrderStatus = async (order, status) => {
         const orderId = Number(order?.id || 0);
-        if (!socket || !connected || !orderId || !status) return;
+        if (!restaurantId || !orderId || !status) return;
+        if (inFlightOrderIdsRef.current.has(orderId)) return;
 
+        inFlightOrderIdsRef.current.add(orderId);
         setUpdatingOrderId(orderId);
-        socket.emit("order:updateStatus", { orderId, status }, (ack) => {
-            try {
-                if (ack?.ok && ack.order) {
-                    setOrders((prev) => {
-                        const list = Array.isArray(prev) ? prev : [];
-                        const idx = list.findIndex((o) => Number(o?.id || 0) === orderId);
-                        if (idx === -1) return [ack.order, ...list];
-                        const copy = list.slice();
-                        copy[idx] = ack.order;
-                        return copy;
-                    });
-                    setError("");
-                    setLastSyncAt(new Date());
-                    loadKotHistory();
-                    return;
-                }
-                setError(String(ack?.message || "Failed to update order status."));
-            } finally {
-                setUpdatingOrderId(null);
+        try {
+            const res = await api.put(`/owner/${restaurantId}/orders/${orderId}/status`, { status });
+            const updatedOrder = res?.data?.order;
+            if (updatedOrder && Number(updatedOrder.id) === orderId) {
+                setOrders((prev) => {
+                    const list = Array.isArray(prev) ? prev : [];
+                    const idx = list.findIndex((o) => Number(o?.id || 0) === orderId);
+                    if (idx === -1) return [updatedOrder, ...list];
+                    const copy = list.slice();
+                    copy[idx] = { ...list[idx], ...updatedOrder, kots: updatedOrder.kots || list[idx].kots };
+                    return copy;
+                });
+            } else {
+                await loadLiveOrders({ silent: true });
             }
-        });
+            setError("");
+            setLastSyncAt(new Date());
+            loadKotHistory();
+            const label = order?.orderNo || `Order #${orderId}`;
+            showToast({
+                title: "Order Status Updated",
+                message: `${label} moved to ${String(status).toUpperCase()}.`,
+                variant: "success",
+            });
+        } catch (err) {
+            const msg = err?.response?.data?.message || err?.message || "Failed to update order status.";
+            setError(msg);
+            showToast({
+                title: "Status Update Failed",
+                message: msg,
+                variant: "error",
+            });
+        } finally {
+            inFlightOrderIdsRef.current.delete(orderId);
+            setUpdatingOrderId((prev) => (prev === orderId ? null : prev));
+        }
     };
 
     const handleReprintKot = async (kotId) => {
@@ -554,11 +809,14 @@ export default function OwnerKitchenLive() {
         setHistoryPage(1);
     };
 
+    const activeStatusColumns = STATUS_COLUMNS;
+
     // Filtered Live Orders
     const filteredLiveOrders = useMemo(() => {
         const q = liveQuery.trim().toLowerCase();
         return orders.filter((order) => {
-            if (liveStatusFilter !== "ALL" && normalizeStatus(order.status) !== liveStatusFilter) {
+            const effectiveStatus = normalizeStatus(order.status);
+            if (liveStatusFilter !== "ALL" && effectiveStatus !== liveStatusFilter) {
                 return false;
             }
             if (liveStationFilter !== "ALL") {
@@ -580,36 +838,85 @@ export default function OwnerKitchenLive() {
         const grouped = { PLACED: [], PREPARING: [], READY: [], DELIVERED: [] };
         filteredLiveOrders.forEach((order) => {
             const status = normalizeStatus(order.status);
-            grouped[status].push(order);
+            const bucket = status === "PARTIALLY_DELIVERED" ? "READY" : status;
+            if (!grouped[bucket]) grouped[bucket] = [];
+            grouped[bucket].push(order);
         });
         return grouped;
     }, [filteredLiveOrders]);
 
     const liveCounts = useMemo(
-        () => STATUS_COLUMNS.reduce((acc, key) => ({ ...acc, [key]: liveGroupedOrders[key].length }), {}),
-        [liveGroupedOrders]
+        () => activeStatusColumns.reduce((acc, key) => ({ ...acc, [key]: (liveGroupedOrders[key] || []).length }), {}),
+        [liveGroupedOrders, activeStatusColumns]
     );
 
-    // Overview Statistics
+    // Overview Statistics (Orders vs Items kept strictly separate)
     const overviewStats = useMemo(() => {
         const totalLive = orders.length;
         const totalKotsToday = kots.length || totalLive;
         const preparingCount = orders.filter((o) => normalizeStatus(o.status) === "PREPARING").length;
         const readyCount = orders.filter((o) => normalizeStatus(o.status) === "READY").length;
+        const partiallyDeliveredCount = orders.filter((o) => normalizeStatus(o.status) === "PARTIALLY_DELIVERED").length;
         const deliveredCount = orders.filter((o) => normalizeStatus(o.status) === "DELIVERED").length;
         const cancelledCount = kots.filter((k) => k.status === "CANCELLED").length;
+        const pendingDeliveryItemsCount = orders.reduce((sum, o) => {
+            const kotItems = Array.isArray(o.kots)
+                ? o.kots.flatMap((k) => (Array.isArray(k.items) ? k.items : []))
+                : [];
+            return (
+                sum +
+                kotItems.filter((it) => {
+                    const st = String(it?.status || "").toUpperCase();
+                    return st === "READY" || st === "OUT_FOR_SERVICE";
+                }).length
+            );
+        }, 0);
 
         return {
+            totalOrders: totalLive,
             kotsToday: totalKotsToday,
             preparing: preparingCount,
             ready: readyCount,
+            partiallyDelivered: partiallyDeliveredCount,
             delivered: deliveredCount,
             cancelled: cancelledCount,
+            pendingDeliveryItems: pendingDeliveryItemsCount,
         };
     }, [orders, kots]);
 
-    // Overview Activity Logs
+    // Overview Activity Logs (derived authoritatively from KOTs, falling back to orders)
     const recentActivityLogs = useMemo(() => {
+        if (Array.isArray(kots) && kots.length > 0) {
+            return kots.slice(0, 8).map((k) => {
+                const time = formatTimeOnly(k.printedAt || k.updatedAt || k.createdAt);
+                const kotNo = k.kotNo || `KOT-${k.id}`;
+                const orderNo = k.order?.orderNo || (k.orderId ? `#${k.orderId}` : "-");
+                const status = normalizeStatus(k.status);
+                const isPrintFailed = k.printStatus === "FAILED" || Boolean(k.printError) || status === "PRINT_FAILED";
+                const action =
+                    status === "SERVED" || status === "DELIVERED"
+                        ? "Delivered"
+                        : status === "READY" || status === "READY_ESTIMATED"
+                        ? "Ready"
+                        : status === "PREPARING"
+                        ? "Preparing"
+                        : status === "CANCELLED"
+                        ? "Cancelled"
+                        : isPrintFailed
+                        ? "Pending (Print Failed)"
+                        : k.printed || k.printStatus === "PRINTED"
+                        ? "Printed"
+                        : "Created";
+                return {
+                    time,
+                    kotNo,
+                    orderNo,
+                    tableNo: k.tableNo || k.order?.tableNo || "-",
+                    action,
+                    status: status === "PRINT_FAILED" ? "PLACED" : status,
+                };
+            });
+        }
         const logs = [];
         orders.slice(0, 8).forEach((o) => {
             const time = formatTimeOnly(o.createdAt || o.updatedAt);
@@ -621,12 +928,21 @@ export default function OwnerKitchenLive() {
                 kotNo,
                 orderNo,
                 tableNo: o.tableNo || "-",
-                action: status === "PLACED" ? "Created" : status === "PREPARING" ? "Preparing" : status === "READY" ? "Ready" : "Delivered",
+                action:
+                    status === "PLACED"
+                        ? "Created"
+                        : status === "PREPARING"
+                        ? "Preparing"
+                        : status === "READY"
+                        ? "Ready"
+                        : status === "PARTIALLY_DELIVERED"
+                        ? "Partially Delivered"
+                        : "Delivered",
                 status,
             });
         });
         return logs;
-    }, [orders]);
+    }, [kots, orders]);
 
     // KOT Audit Trail Filtered List
     const filteredAuditKots = useMemo(() => {
@@ -719,7 +1035,7 @@ export default function OwnerKitchenLive() {
                     { key: "overview", label: "Overview", icon: Activity },
                     { key: "live", label: "Live KOTs", icon: ChefHat, count: orders.length },
                     { key: "audit", label: "KOT Audit Trail", icon: FileText, count: kots.length },
-                    { key: "hardware", label: "Hardware & Print Logs", icon: Printer, count: printers.length },
+                    { key: "hardware", label: "Hardware & Print Logs", icon: Printer, count: printLogs.length || printers.length },
                 ].map((tab) => {
                     const isActive = activeTab === tab.key;
                     const IconComponent = tab.icon;
@@ -783,15 +1099,35 @@ export default function OwnerKitchenLive() {
                             onClick={() => { setActiveTab("live"); setLiveStatusFilter("READY"); }}
                             className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-bold text-emerald-500 transition hover:bg-emerald-500/20"
                         >
-                            <span className="font-bold">Ready</span>
+                            <span className="font-bold">Ready Orders</span>
                             <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-xs font-extrabold">{overviewStats.ready}</span>
                         </button>
+                        {kitchenConfig.printServingMode && (
+                            <>
+                                <button
+                                    type="button"
+                                    data-testid="overview-partially-delivered-orders"
+                                    onClick={() => { setActiveTab("live"); setLiveStatusFilter("ALL"); }}
+                                    className="inline-flex items-center gap-2 rounded-xl border border-orange-500/30 bg-orange-500/10 px-3.5 py-1.5 text-xs font-bold text-orange-500 transition hover:bg-orange-500/20"
+                                >
+                                    <span className="font-bold">Partially Delivered Orders</span>
+                                    <span className="rounded-md bg-orange-500/20 px-2 py-0.5 text-xs font-extrabold">{overviewStats.partiallyDelivered}</span>
+                                </button>
+                                <span
+                                    data-testid="overview-pending-delivery-items"
+                                    className="inline-flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-1.5 text-xs font-bold text-amber-500"
+                                >
+                                    <span className="font-bold">Pending Delivery Items</span>
+                                    <span className="rounded-md bg-amber-500/20 px-2 py-0.5 text-xs font-extrabold">{overviewStats.pendingDeliveryItems}</span>
+                                </span>
+                            </>
+                        )}
                         <button
                             type="button"
                             onClick={() => { setActiveTab("live"); setLiveStatusFilter("DELIVERED"); }}
                             className="inline-flex items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-1.5 text-xs font-bold text-sky-500 transition hover:bg-sky-500/20"
                         >
-                            <span className="font-bold">Delivered</span>
+                            <span className="font-bold">Delivered Orders</span>
                             <span className="rounded-md bg-sky-500/20 px-2 py-0.5 text-xs font-extrabold">{overviewStats.delivered}</span>
                         </button>
                         <button
@@ -802,6 +1138,59 @@ export default function OwnerKitchenLive() {
                             <span className="font-bold">Cancelled</span>
                             <span className="rounded-md bg-rose-500/20 px-2 py-0.5 text-xs font-extrabold">{overviewStats.cancelled}</span>
                         </button>
+                    </div>
+
+                    {/* Kitchen Workflow Configuration */}
+                    <div className="rounded-2xl border border-[color:var(--app-border)]/40 bg-[color:var(--app-surface-2)] p-4 flex flex-col gap-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                            <div className="space-y-0.5">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <Settings size={15} className="text-orange-500" />
+                                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-[color:var(--app-heading)]">
+                                        Kitchen Workflow Mode
+                                    </h3>
+                                    <span className="rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase bg-orange-500/20 text-orange-400 border border-orange-500/30">
+                                        {kitchenConfig.printServingMode
+                                            ? "PRINT-BASED SERVING MODE — ENABLED"
+                                            : "Traditional Dispatch Mode"}
+                                    </span>
+                                </div>
+                                <p className="text-xs theme-muted">
+                                    {kitchenConfig.printServingMode
+                                        ? "New orders print automatically and route directly to Chef Stations / shared eligible chef queues without manual dispatch."
+                                        : "Traditional OFF: Uses item checkboxes, Select All, target chef dropdown, Bulk Dispatch, and individual Dispatch buttons."}
+                                </p>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                                <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={Boolean(kitchenConfig.printServingMode)}
+                                    aria-label="Print-Based Order Serving Mode"
+                                    data-testid="print-serving-mode-toggle"
+                                    disabled={updatingKitchenConfig}
+                                    onClick={handleTogglePrintServingMode}
+                                    className={`inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition disabled:opacity-50 ${
+                                        kitchenConfig.printServingMode
+                                            ? "border-orange-500/40 bg-orange-500/15 text-orange-400 hover:bg-orange-500/25"
+                                            : "border-[color:var(--app-border)]/50 bg-black/5 dark:bg-white/5 text-[color:var(--app-text)] hover:bg-black/10 dark:hover:bg-white/10"
+                                    }`}
+                                >
+                                    <Printer size={13} />
+                                    <span>Print-Based Order Serving Mode</span>
+                                    <span
+                                        className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                                            kitchenConfig.printServingMode
+                                                ? "bg-orange-500 text-white"
+                                                : "bg-zinc-500/30 text-[color:var(--app-muted)]"
+                                        }`}
+                                    >
+                                        {updatingKitchenConfig ? "..." : kitchenConfig.printServingMode ? "ENABLED" : "DISABLED"}
+                                    </span>
+                                </button>
+                            </div>
+                        </div>
                     </div>
 
                     {/* Main Overview Split Grid */}
@@ -856,10 +1245,10 @@ export default function OwnerKitchenLive() {
                                     <>
                                         <div className="flex items-center justify-between py-2.5 px-1 text-xs hover:bg-black/5 dark:hover:bg-white/5 transition-colors rounded-lg">
                                             <div className="flex items-center gap-2">
-                                                <Printer size={15} className="text-emerald-400" />
-                                                <span className="font-semibold">Kitchen Thermal Printer 01</span>
+                                                <Printer size={15} className="text-amber-400" />
+                                                <span className="font-semibold">Thermal Printers</span>
                                             </div>
-                                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-bold">ONLINE</span>
+                                            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-bold">NONE CONFIGURED</span>
                                         </div>
                                         <div className="flex items-center justify-between py-2.5 px-1 text-xs hover:bg-black/5 dark:hover:bg-white/5 transition-colors rounded-lg">
                                             <div className="flex items-center gap-2">
@@ -971,7 +1360,7 @@ export default function OwnerKitchenLive() {
                                     >
                                         All ({orders.length})
                                     </button>
-                                    {STATUS_COLUMNS.map((col) => (
+                                    {activeStatusColumns.map((col) => (
                                         <button
                                             key={col}
                                             type="button"
@@ -982,7 +1371,7 @@ export default function OwnerKitchenLive() {
                                                     : "theme-muted hover:bg-black/5 dark:hover:bg-white/5"
                                             }`}
                                         >
-                                            {col} ({liveCounts[col] || 0})
+                                            {STATUS_COLUMN_LABELS[col] || col} ({liveCounts[col] || 0})
                                         </button>
                                     ))}
                                 </div>
@@ -1015,15 +1404,17 @@ export default function OwnerKitchenLive() {
                             </div>
 
                             {/* Live KOT Cards Grid */}
-                            <div className="flex-1 grid gap-4 xl:grid-cols-4 md:grid-cols-2">
-                                {STATUS_COLUMNS.map((status) => {
+                            <div className="flex-1 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                                {activeStatusColumns.map((status) => {
                                     if (liveStatusFilter !== "ALL" && liveStatusFilter !== status) return null;
 
                                     return (
                                         <div key={status} className="rounded-2xl border border-[color:var(--app-border)]/40 bg-[color:var(--app-surface-2)] p-4 space-y-3 flex flex-col">
                                             <div className="flex items-center justify-between border-b border-[color:var(--app-border)]/30 pb-2">
-                                                <h4 className="text-xs font-extrabold uppercase tracking-wider text-orange-400">{status}</h4>
-                                                <span className="rounded-full bg-orange-500/20 px-2 py-0.5 text-[10px] font-bold text-orange-300">
+                                                <h4 className="text-xs font-extrabold uppercase tracking-wider text-orange-400">
+                                                    {STATUS_COLUMN_LABELS[status] || status}
+                                                </h4>
+                                                <span className="rounded-full px-2 py-0.5 text-[10px] font-bold bg-orange-500/20 text-orange-300">
                                                     {liveCounts[status] || 0}
                                                 </span>
                                             </div>
@@ -1031,7 +1422,9 @@ export default function OwnerKitchenLive() {
                                             <div className="flex-1 space-y-3">
                                                 {liveGroupedOrders[status].map((order) => {
                                                     const cardTimeInfo = getOrderCardTimeInfo(order.createdAt);
-                                                    const action = nextActionByStatus(normalizeStatus(order.status));
+                                                    const normalized = normalizeStatus(order.status);
+                                                    const timing = getOrderEstimatedTiming(order, nowMs);
+                                                    const action = nextActionByStatus(normalized);
 
                                                     return (
                                                         <article
@@ -1055,10 +1448,42 @@ export default function OwnerKitchenLive() {
                                                                         {order.customerName ? ` • ${order.customerName}` : ""}
                                                                     </p>
                                                                 </div>
-                                                                <span className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${statusPillClass(normalizeStatus(order.status))}`}>
-                                                                    {normalizeStatus(order.status)}
-                                                                </span>
+                                                                {timing.isEstimatedReady ? (
+                                                                    <span
+                                                                        data-testid={`estimated-ready-badge-${order.id}`}
+                                                                        className="rounded-full border border-dashed border-amber-400/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold uppercase text-amber-300"
+                                                                    >
+                                                                        READY — ESTIMATED
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${statusPillClass(normalized)}`}>
+                                                                        {normalized}
+                                                                    </span>
+                                                                )}
                                                             </div>
+
+                                                            {(timing.hasEstimate || timing.isEstimatedReady) && (
+                                                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[color:var(--app-border)]/30 bg-black/15 px-2.5 py-1.5 text-[11px]">
+                                                                    {timing.isEstimatedReady ? (
+                                                                        <span className="font-bold text-amber-300">
+                                                                            Estimated Ready (Timer Expired — Not Confirmed)
+                                                                        </span>
+                                                                    ) : timing.hasEstimate && normalized === "PREPARING" ? (
+                                                                        <span className="font-bold text-sky-300">
+                                                                            {timing.remainingMinutes > 0
+                                                                                ? `Est. ready in ~${timing.remainingMinutes} min`
+                                                                                : "Estimate reached"}
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span className="theme-muted">Elapsed: {timing.elapsedMinutes}m</span>
+                                                                    )}
+                                                                    {timing.overdueMinutes > 0 && normalized !== "DELIVERED" && (
+                                                                        <span className="font-extrabold text-amber-400">
+                                                                            +{timing.overdueMinutes}m overdue
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            )}
 
                                                             <div className="space-y-2 border-t border-[color:var(--app-border)]/30 pt-2">
                                                                 {(order.items || []).map((item, iIdx) => {
@@ -1485,20 +1910,23 @@ export default function OwnerKitchenLive() {
                         <div className="space-y-2">
                             <h4 className="text-xs font-black uppercase text-orange-400">Order Items</h4>
                             <div className="rounded-2xl border border-[color:var(--app-border)]/40 divide-y divide-[color:var(--app-border)]/30 overflow-hidden">
-                                {(selectedHistoryKot.items || []).map((item, idx) => (
-                                    <div key={idx} className="flex items-center justify-between p-3 text-xs">
-                                        <div>
-                                            <div className="font-bold">
-                                                <span className="text-orange-500 mr-1">{item.qty || 1}x</span>
-                                                {item.itemName || item.name}
+                                {(selectedHistoryKot.items || []).map((item, idx) => {
+                                    const { qty, lineTotal } = resolveAuditItemPricing(item, selectedHistoryKot.order?.items);
+                                    return (
+                                        <div key={idx} className="flex items-center justify-between p-3 text-xs">
+                                            <div>
+                                                <div className="font-bold">
+                                                    <span className="text-orange-500 mr-1">{qty}x</span>
+                                                    {item.itemName || item.name}
+                                                </div>
+                                                {item.notes && <div className="text-[11px] theme-muted italic mt-0.5">Note: {item.notes}</div>}
                                             </div>
-                                            {item.notes && <div className="text-[11px] theme-muted italic mt-0.5">Note: {item.notes}</div>}
+                                            <div className="font-mono font-bold">
+                                                {lineTotal != null ? `₹${formatCurrency(lineTotal)}` : "—"}
+                                            </div>
                                         </div>
-                                        <div className="font-mono font-bold">
-                                            ₹{formatCurrency(item.totalPrice || item.price * (item.qty || 1))}
-                                        </div>
-                                    </div>
-                                ))}
+                                    );
+                                })}
                             </div>
                         </div>
 
@@ -1793,13 +2221,80 @@ export default function OwnerKitchenLive() {
                             <div className="space-y-2">
                                 <h4 className="text-xs font-bold uppercase tracking-wider text-orange-400">KOT Items Snapshot</h4>
                                 <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                                    {selectedAuditKot.items.map((item, idx) => (
-                                        <div key={idx} className="flex items-center justify-between p-2 rounded-lg border border-[color:var(--app-border)]/30 text-xs">
-                                            <span><strong className="text-orange-400 mr-1">{item.qty || item.quantity || 1}x</strong> {item.itemName || item.name}</span>
-                                            <span className="theme-muted font-mono">₹{formatCurrency(item.total || item.price * (item.qty || 1))}</span>
-                                        </div>
-                                    ))}
+                                    {selectedAuditKot.items.map((item, idx) => {
+                                        const { qty, unitPrice, lineTotal, variantName, modifiers } = resolveAuditItemPricing(
+                                            item,
+                                            selectedAuditKot.order?.items
+                                        );
+                                        return (
+                                            <div key={idx} className="flex items-start justify-between gap-3 p-2 rounded-lg border border-[color:var(--app-border)]/30 text-xs">
+                                                <div className="min-w-0">
+                                                    <div>
+                                                        <strong className="text-orange-400 mr-1">{qty}x</strong>
+                                                        <span>{item.itemName || item.name}</span>
+                                                        {variantName && (
+                                                            <span className="ml-1 text-[11px] theme-muted">({variantName})</span>
+                                                        )}
+                                                    </div>
+                                                    {modifiers.length > 0 && (
+                                                        <div className="mt-0.5 text-[11px] theme-muted">
+                                                            {modifiers
+                                                                .map((m) =>
+                                                                    typeof m === "string"
+                                                                        ? m
+                                                                        : `${m.groupName ? `${m.groupName}: ` : ""}${m.name || m.optionName || ""}${toValidPrice(m.price) != null ? ` (₹${formatCurrency(m.price)})` : ""}`
+                                                                )
+                                                                .filter(Boolean)
+                                                                .join(", ")}
+                                                        </div>
+                                                    )}
+                                                    {unitPrice != null && (
+                                                        <div className="mt-0.5 text-[11px] theme-muted font-mono">
+                                                            ₹{formatCurrency(unitPrice)} × {qty}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <span className="theme-muted font-mono font-semibold whitespace-nowrap">
+                                                    {lineTotal != null ? `₹${formatCurrency(lineTotal)}` : "Price unavailable"}
+                                                </span>
+                                            </div>
+                                        );
+                                    })}
                                 </div>
+                                {selectedAuditKot.order &&
+                                    (toValidPrice(selectedAuditKot.order.subtotal) != null ||
+                                        toValidPrice(selectedAuditKot.order.taxAmount) != null ||
+                                        toValidPrice(selectedAuditKot.order.discountAmount) != null ||
+                                        toValidPrice(selectedAuditKot.order.total ?? selectedAuditKot.order.totalAmount) != null) && (
+                                        <div className="rounded-lg border border-[color:var(--app-border)]/30 bg-black/10 dark:bg-white/5 px-3 py-2 text-[11px] space-y-1">
+                                            {toValidPrice(selectedAuditKot.order.subtotal) != null && (
+                                                <div className="flex justify-between theme-muted">
+                                                    <span>Order Subtotal</span>
+                                                    <span className="font-mono">₹{formatCurrency(selectedAuditKot.order.subtotal)}</span>
+                                                </div>
+                                            )}
+                                            {toValidPrice(selectedAuditKot.order.discountAmount) > 0 && (
+                                                <div className="flex justify-between text-emerald-400">
+                                                    <span>Discount</span>
+                                                    <span className="font-mono">-₹{formatCurrency(selectedAuditKot.order.discountAmount)}</span>
+                                                </div>
+                                            )}
+                                            {toValidPrice(selectedAuditKot.order.taxAmount) > 0 && (
+                                                <div className="flex justify-between theme-muted">
+                                                    <span>Tax</span>
+                                                    <span className="font-mono">₹{formatCurrency(selectedAuditKot.order.taxAmount)}</span>
+                                                </div>
+                                            )}
+                                            {toValidPrice(selectedAuditKot.order.total ?? selectedAuditKot.order.totalAmount) != null && (
+                                                <div className="flex justify-between font-bold border-t border-[color:var(--app-border)]/30 pt-1">
+                                                    <span>Order Total</span>
+                                                    <span className="font-mono text-orange-400">
+                                                        ₹{formatCurrency(selectedAuditKot.order.total ?? selectedAuditKot.order.totalAmount)}
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
                             </div>
                         )}
 
@@ -1835,7 +2330,7 @@ export default function OwnerKitchenLive() {
                                     <p className="text-[10px] theme-muted truncate">ESC/POS Port 9100 Printers</p>
                                 </div>
                                 <span className="rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-black text-emerald-400 whitespace-nowrap border border-emerald-500/30">
-                                    {printers.filter((p) => p.isActive !== false).length} Online / {printers.length || 1} Total
+                                    {printers.filter((p) => p.isActive !== false).length} Online / {printers.length} Total
                                 </span>
                             </div>
                             <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 flex items-center justify-between gap-2">
@@ -1889,26 +2384,19 @@ export default function OwnerKitchenLive() {
                                     </thead>
                                     <tbody className="divide-y divide-[color:var(--app-border)]/30">
                                         {printers.length === 0 ? (
-                                            <>
-                                                <tr className="hover:bg-black/5 dark:hover:bg-white/5 transition">
-                                                    <td className="p-3 font-bold text-white flex items-center gap-2">
-                                                        <Printer size={15} className="text-emerald-400" />
-                                                        <span>Kitchen Printer 01</span>
-                                                    </td>
-                                                    <td className="p-3 theme-muted">ESC/POS Thermal Network Printer</td>
-                                                    <td className="p-3">Main Kitchen</td>
-                                                    <td className="p-3">
-                                                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-bold">ONLINE</span>
-                                                    </td>
-                                                    <td className="p-3 font-mono theme-muted">Just now</td>
-                                                    <td className="p-3 theme-muted">Print Completed</td>
-                                                    <td className="p-3 text-right">
-                                                        <button type="button" onClick={() => showToast({ title: "Test Print", message: "Test print command sent." })} className="px-2.5 py-1 rounded-lg border border-[color:var(--app-border)]/40 text-xs font-bold hover:bg-white/10">
-                                                            Test Print
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                            </>
+                                            <tr>
+                                                <td colSpan={7} className="p-6 text-center theme-muted">
+                                                    No hardware printers registered. Configure a thermal network printer in{" "}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => navigate("/owner/printers")}
+                                                        className="text-orange-400 font-bold hover:underline"
+                                                    >
+                                                        Printer Settings
+                                                    </button>
+                                                    .
+                                                </td>
+                                            </tr>
                                         ) : (
                                             printers.map((p) => (
                                                 <tr key={p.id} className="hover:bg-black/5 dark:hover:bg-white/5 transition">
@@ -1968,41 +2456,95 @@ export default function OwnerKitchenLive() {
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-[color:var(--app-border)]/30">
-                                        {kots.slice(0, 8).map((kot, idx) => {
-                                            const timeStr = formatTimeOnly(kot.createdAt);
-                                            const kotNo = kot.kotNo || kot.kotNumber || `KOT-#${kot.id}`;
-                                            const printerName = printers[0]?.name || "Kitchen Printer 01";
-                                            const isError = kot.status === "CANCELLED";
+                                        {printLogs.length > 0 ? (
+                                            printLogs.map((log) => {
+                                                const timeStr = formatTimeOnly(log.createdAt);
+                                                const kotNo = log.kot?.kotNo || `KOT-#${log.kotId}`;
+                                                const printerName = log.printerName || log.printer?.name || "Station Printer";
+                                                const isError = String(log.status || "").toUpperCase() === "FAILED";
+                                                const targetAddr = log.printer?.ipAddress ? `${log.printer.ipAddress}:${log.printer.port || 9100}` : "Station Printer";
 
-                                            return (
-                                                <tr key={idx} className="hover:bg-black/5 dark:hover:bg-white/5 transition">
-                                                    <td className="p-3 font-mono theme-muted">{timeStr}</td>
-                                                    <td className="p-3 font-extrabold text-orange-400 font-mono">{kotNo}</td>
-                                                    <td className="p-3">{printerName}</td>
-                                                    <td className="p-3 font-medium">Print Completed</td>
-                                                    <td className="p-3">
-                                                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                                            isError ? "bg-rose-500/20 text-rose-400" : "bg-emerald-500/20 text-emerald-400"
-                                                        }`}>
-                                                            {isError ? "ERROR" : "SUCCESS"}
-                                                        </span>
-                                                    </td>
-                                                    <td className="p-3 theme-muted max-w-[200px] truncate">
-                                                        {isError ? "Order cancelled by manager" : "Sent to 192.168.1.100:9100"}
-                                                    </td>
-                                                    <td className="p-3 text-right">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleReprintKot(kot.id)}
-                                                            disabled={reprintingKotId === kot.id}
-                                                            className="px-2 py-1 rounded-lg border border-orange-500/30 text-orange-400 hover:bg-orange-500/10 text-xs font-bold disabled:opacity-50"
-                                                        >
-                                                            {reprintingKotId === kot.id ? "Printing..." : "Retry Print"}
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })}
+                                                return (
+                                                    <tr key={`pl-${log.id}`} data-testid={`print-log-row-${log.id}`} className="hover:bg-black/5 dark:hover:bg-white/5 transition">
+                                                        <td className="p-3 font-mono theme-muted">{timeStr}</td>
+                                                        <td className="p-3 font-extrabold text-orange-400 font-mono">{kotNo}</td>
+                                                        <td className="p-3">{printerName}</td>
+                                                        <td className="p-3 font-medium">
+                                                            {log.eventType === "REPRINT" ? `Reprint (#${log.attemptNumber || 1})` : "Auto Print"}
+                                                        </td>
+                                                        <td className="p-3">
+                                                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                                                isError ? "bg-rose-500/20 text-rose-400" : "bg-emerald-500/20 text-emerald-400"
+                                                            }`}>
+                                                                {isError ? "FAILED" : "SUCCESS"}
+                                                            </span>
+                                                        </td>
+                                                        <td className="p-3 theme-muted max-w-[200px] truncate" title={log.errorMessage || ""}>
+                                                            {isError ? (log.errorMessage || "Print failed") : `Sent to ${targetAddr}`}
+                                                        </td>
+                                                        <td className="p-3 text-right">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleReprintKot(log.kotId)}
+                                                                disabled={reprintingKotId === log.kotId}
+                                                                className="px-2 py-1 rounded-lg border border-orange-500/30 text-orange-400 hover:bg-orange-500/10 text-xs font-bold disabled:opacity-50"
+                                                            >
+                                                                {reprintingKotId === log.kotId ? "Printing..." : "Retry Print"}
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })
+                                        ) : kots.length > 0 ? (
+                                            kots.slice(0, 8).map((kot, idx) => {
+                                                const timeStr = formatTimeOnly(kot.printedAt || kot.createdAt);
+                                                const kotNo = kot.kotNo || kot.kotNumber || `KOT-#${kot.id}`;
+                                                const printerName = kot.station?.printer?.name || printers[0]?.name || "Unassigned Printer";
+                                                const isError = kot.printStatus === "FAILED" || Boolean(kot.printError);
+                                                const isSuccess = Boolean(kot.printed) || kot.printStatus === "PRINTED";
+
+                                                return (
+                                                    <tr key={kot.id || idx} className="hover:bg-black/5 dark:hover:bg-white/5 transition">
+                                                        <td className="p-3 font-mono theme-muted">{timeStr}</td>
+                                                        <td className="p-3 font-extrabold text-orange-400 font-mono">{kotNo}</td>
+                                                        <td className="p-3">{printerName}</td>
+                                                        <td className="p-3 font-medium">
+                                                            {isError ? "Print Failed" : isSuccess ? "Print Completed" : "Not Printed"}
+                                                        </td>
+                                                        <td className="p-3">
+                                                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                                                isError
+                                                                    ? "bg-rose-500/20 text-rose-400"
+                                                                    : isSuccess
+                                                                        ? "bg-emerald-500/20 text-emerald-400"
+                                                                        : "bg-amber-500/20 text-amber-400"
+                                                            }`}>
+                                                                {isError ? "FAILED" : isSuccess ? "SUCCESS" : "PENDING"}
+                                                            </span>
+                                                        </td>
+                                                        <td className="p-3 theme-muted max-w-[200px] truncate" title={kot.printError || ""}>
+                                                            {isError ? (kot.printError || "Printer error") : isSuccess ? "Printed to station printer" : "Awaiting print job"}
+                                                        </td>
+                                                        <td className="p-3 text-right">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleReprintKot(kot.id)}
+                                                                disabled={reprintingKotId === kot.id}
+                                                                className="px-2 py-1 rounded-lg border border-orange-500/30 text-orange-400 hover:bg-orange-500/10 text-xs font-bold disabled:opacity-50"
+                                                            >
+                                                                {reprintingKotId === kot.id ? "Printing..." : "Retry Print"}
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })
+                                        ) : (
+                                            <tr>
+                                                <td colSpan={7} className="p-6 text-center theme-muted">
+                                                    No thermal print jobs recorded yet.
+                                                </td>
+                                            </tr>
+                                        )}
                                     </tbody>
                                 </table>
                             </div>
@@ -2031,10 +2573,10 @@ export default function OwnerKitchenLive() {
                                     <>
                                         <div className="flex items-center justify-between py-2.5 px-1 text-xs hover:bg-black/5 dark:hover:bg-white/5 transition-colors rounded-lg">
                                             <div className="flex items-center gap-2">
-                                                <Printer size={15} className="text-emerald-400" />
-                                                <span className="font-semibold">Kitchen Thermal Printer 01</span>
+                                                <Printer size={15} className="text-amber-400" />
+                                                <span className="font-semibold">Thermal Printers</span>
                                             </div>
-                                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-bold">ONLINE</span>
+                                            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-bold">NONE CONFIGURED</span>
                                         </div>
                                         <div className="flex items-center justify-between py-2.5 px-1 text-xs hover:bg-black/5 dark:hover:bg-white/5 transition-colors rounded-lg">
                                             <div className="flex items-center gap-2">

@@ -233,7 +233,7 @@ describe("Server Station — Server Assignment & Table Management Audit", () => 
         fireEvent.click(backBtn);
 
         await waitFor(() => {
-            expect(screen.getByText("Server Station")).toBeInTheDocument();
+            expect(screen.getByTestId("server-active-service-nav-btn")).toBeInTheDocument();
             expect(screen.getByText("Unassigned")).toBeInTheDocument();
         });
     });
@@ -276,7 +276,7 @@ describe("Server Station — Server Assignment & Table Management Audit", () => 
         renderServerStation("/server");
 
         await waitFor(() => {
-            expect(screen.getByText(/Server Station/i)).toBeInTheDocument();
+            expect(screen.getByTestId("server-active-service-nav-btn")).toBeInTheDocument();
         });
 
         // "Order Status:" label must be present on the table card

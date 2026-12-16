@@ -6,6 +6,7 @@ import { NOTIFICATION_TYPES, RECIPIENT_TYPES } from "../constants/notificationTy
 import { createKotsForOrder, dispatchKotPrint } from "./kotService.js";
 import { validateAndCalculateDiscount, applyAutomaticOffers, incrementPromotionUsageTx } from "./promotionService.js";
 import { validateAndCalculateLoyaltyRedemption, redeemPointsForOrder, earnPointsForOrder, reversePointsForRefund } from "./loyaltyService.js";
+import { logAuditEvent } from "./auditLogService.js";
 
 const SAFE_STATUSES = ["PLACED", "ACCEPTED", "PREPARING", "READY", "DELIVERED", "CANCELLED"];
 
@@ -29,10 +30,10 @@ const canSetStatus = (role, status) => {
   if (r === "SUPER_ADMIN") return true;
   if (r === "OWNER" || r === "MANAGER") return true;
   if (s === "PREPARING" || s === "READY") return r === "CHEF";
-  if (s === "DELIVERED") return r === "WAITER" || r === "CASHIER";
-  if (s === "CANCELLED") return r === "CASHIER";
+  if (s === "DELIVERED") return r === "WAITER" || r === "SERVER" || r === "CASHIER";
+  if (s === "CANCELLED") return r === "CASHIER" || r === "WAITER" || r === "SERVER" || r === "STAFF";
   // Allow "ACCEPTED" by waiter/cashier/chef for simple ops
-  if (s === "ACCEPTED") return r === "WAITER" || r === "CASHIER" || r === "CHEF";
+  if (s === "ACCEPTED") return r === "WAITER" || r === "SERVER" || r === "CASHIER" || r === "CHEF";
   return false;
 };
 
@@ -599,7 +600,7 @@ export const createOrderByStaff = async ({ prisma, actor, input } = {}) => {
   }
 };
 
-export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, notes, changedByName, realtime } = {}) => {
+export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, notes, changedByName, realtime, req } = {}) => {
   const id = Number(orderId || 0);
   if (!id) {
     const err = new Error("invalid_order_id");
@@ -616,10 +617,16 @@ export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, no
     throw err;
   }
 
-  return prisma.$transaction(async (tx) => {
+  const txResult = await prisma.$transaction(async (tx) => {
     const order = await tx.order.findUnique({
       where: { id },
-      include: { items: true },
+      include: {
+        items: true,
+        customer: true,
+        tableSession: true,
+        kots: { include: { items: true } },
+        statusEvents: { orderBy: { createdAt: "asc" } },
+      },
     });
     if (!order) {
       const err = new Error("order_not_found");
@@ -635,10 +642,33 @@ export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, no
 
     const currentStatus = normalizeOrderStatus(order.status);
     if (currentStatus === "CANCELLED") {
+      if (targetStatus === "CANCELLED") {
+        order.tableId = order.tableSession?.tableId ? Number(order.tableSession.tableId) : null;
+        order.alreadyCancelled = true;
+        return { updated: order, alreadyCancelled: true, prepStarted: false, printedKotCount: 0, updatedTableSession: order.tableSession || null };
+      }
       const err = new Error("order_cancelled");
       err.code = "order_cancelled";
       throw err;
     }
+
+    const now = new Date();
+    const cancellationReason = targetStatus === "CANCELLED"
+      ? (String(notes || "").trim() || "Cancelled by staff")
+      : null;
+    const cancelledByUserId = actor?.userId || actor?.id ? Number(actor.userId || actor.id) : null;
+    const resolvedActorName = changedByName
+      ? String(changedByName).trim()
+      : (actor?.userName || actor?.name || actor?.email || null);
+    const cancelledByRole = role || null;
+
+    const existingKots = Array.isArray(order.kots) ? order.kots : [];
+    const prepStarted = targetStatus === "CANCELLED" && (
+      ["PREPARING", "READY", "PARTIALLY_DELIVERED", "DELIVERED"].includes(currentStatus) ||
+      existingKots.some((k) => ["PREPARING", "READY_ESTIMATED", "READY"].includes(String(k.status || "").toUpperCase())) ||
+      existingKots.some((k) => (k.items || []).some((it) => ["PREPARING", "READY", "OUT_FOR_SERVICE"].includes(String(it.status || "").toUpperCase())))
+    );
+    const printedKotCount = existingKots.filter((k) => Boolean(k.printed)).length;
 
     if (targetStatus === "CANCELLED" && currentStatus !== "CANCELLED") {
       await restoreStockForOrder({
@@ -670,13 +700,19 @@ export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, no
       });
 
       // Synchronize associated active KOTs and KOT items to SERVED when order is DELIVERED
+      const deliveredNow = new Date();
       await tx.kitchenOrderTicket.updateMany({
         where: { orderId: id, status: { notIn: ["CANCELLED", "SERVED", "DELIVERED"] } },
         data: { status: "SERVED" },
       });
       await tx.kitchenOrderTicketItem.updateMany({
         where: { kot: { orderId: id }, status: { notIn: ["CANCELLED", "SERVED", "DELIVERED"] } },
-        data: { status: "SERVED" },
+        data: {
+          status: "SERVED",
+          deliveredAt: deliveredNow,
+          deliveredByUserId: actor?.userId || null,
+          deliveredByName: changedByName ? String(changedByName).trim() : null,
+        },
       });
     }
 
@@ -712,13 +748,20 @@ export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, no
     }
 
     if (targetStatus === "CANCELLED") {
-      // Cancel unserved KOTs and items when order is cancelled
+      // Cancel unserved KOTs and items when order is cancelled; preserve printed KOT & printLog history
       await tx.kitchenOrderTicket.updateMany({
-        where: { orderId: id, status: { notIn: ["SERVED", "DELIVERED"] } },
-        data: { status: "CANCELLED" },
+        where: { orderId: id, status: { notIn: ["SERVED", "DELIVERED", "CANCELLED"] } },
+        data: {
+          status: "CANCELLED",
+          cancelledAt: now,
+          cancelledByUserId,
+          cancelledByName: resolvedActorName,
+          cancelledByRole,
+          cancellationReason,
+        },
       });
       await tx.kitchenOrderTicketItem.updateMany({
-        where: { kot: { orderId: id }, status: { notIn: ["SERVED", "DELIVERED"] } },
+        where: { kot: { orderId: id }, status: { notIn: ["SERVED", "DELIVERED", "CANCELLED"] } },
         data: { status: "CANCELLED" },
       });
     }
@@ -727,13 +770,23 @@ export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, no
       where: { id },
       data: {
         status: targetStatus,
+        ...(targetStatus === "CANCELLED"
+          ? {
+              cancellationReason,
+              cancelledAt: now,
+              cancelledByUserId,
+              cancelledByName: resolvedActorName,
+              cancelledByRole,
+              previousStatus: currentStatus,
+            }
+          : {}),
         statusEvents: {
           create: {
             status: targetStatus,
             source: "STAFF",
-            changedByUserId: actor?.userId || null,
-            changedByName: changedByName ? String(changedByName).trim() : null,
-            notes: notes ? String(notes).trim() : null,
+            changedByUserId: cancelledByUserId,
+            changedByName: resolvedActorName,
+            notes: targetStatus === "CANCELLED" ? cancellationReason : (notes ? String(notes).trim() : null),
           },
         },
       },
@@ -752,7 +805,8 @@ export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, no
 
     updated.tableId = updated.tableSession?.tableId ? Number(updated.tableSession.tableId) : null;
 
-    // Recalculate TableSession totals & check for table release on cancellation
+    // Recalculate TableSession totals on cancellation without cancelling/closing the TableSession
+    let updatedTableSession = updated.tableSession || null;
     if (updated.tableSessionId) {
       try {
         const sessionOrders = await tx.order.findMany({
@@ -760,7 +814,6 @@ export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, no
           select: { id: true, subtotal: true, taxAmount: true, serviceChargeAmount: true, discountAmount: true, total: true },
         });
 
-        const activeOrderCount = sessionOrders.length;
         const sessionSubtotal = sessionOrders.reduce((sum, o) => sum + Number(o.subtotal || 0), 0);
         const sessionTax = sessionOrders.reduce((sum, o) => sum + Number(o.taxAmount || 0), 0);
         const sessionService = sessionOrders.reduce((sum, o) => sum + Number(o.serviceChargeAmount || 0), 0);
@@ -775,12 +828,7 @@ export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, no
           total: sessionTotal,
         };
 
-        if (activeOrderCount === 0 && targetStatus === "CANCELLED") {
-          sessionUpdateData.status = "CANCELLED";
-          sessionUpdateData.closedAt = new Date();
-        }
-
-        await tx.tableSession.update({
+        updatedTableSession = await tx.tableSession.update({
           where: { id: updated.tableSessionId },
           data: sessionUpdateData,
         });
@@ -800,6 +848,50 @@ export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, no
         where: { id: Number(updated.tableId) },
         data: { updatedAt: new Date() },
       }).catch(() => {});
+    }
+
+    if (targetStatus === "CANCELLED" && tx.auditLog) {
+      await logAuditEvent({
+        prisma: tx,
+        restaurantId: updated.restaurantId,
+        branchId: updated.branchId || null,
+        actor: {
+          userId: cancelledByUserId,
+          userName: resolvedActorName,
+          role: cancelledByRole,
+        },
+        action: "ORDER_CANCELLED",
+        entity: "Order",
+        entityId: updated.id,
+        severity: prepStarted ? "WARN" : "INFO",
+        req,
+        details: {
+          orderId: updated.id,
+          orderNo: updated.orderNo,
+          restaurantId: updated.restaurantId,
+          tableId: updated.tableId,
+          tableNo: updated.tableNo || null,
+          tableSessionId: updated.tableSessionId || null,
+          previousStatus: currentStatus,
+          cancellationReason,
+          cancelledByUserId,
+          cancelledByName: resolvedActorName,
+          cancelledByRole,
+          cancelledAt: now.toISOString(),
+          prepStarted,
+          printedKotCount,
+          originalTotal: Number(order.total || 0),
+          paymentStatus: order.paymentStatus,
+          kotReferences: existingKots.map((k) => ({
+            id: k.id,
+            kotNo: k.kotNo,
+            stationId: k.stationId || null,
+            stationName: k.stationName || null,
+            printed: Boolean(k.printed),
+            previousKotStatus: k.status,
+          })),
+        },
+      });
     }
 
     // Trigger Notification for Customer on Order Status Change
@@ -866,6 +958,8 @@ export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, no
 
     if (targetStatus === "CANCELLED" && updated?.restaurantId) {
       try {
+        const reasonSuffix = cancellationReason ? ` Reason: ${cancellationReason}` : "";
+        const bySuffix = resolvedActorName ? ` by ${resolvedActorName}` : "";
         await createAndDispatchNotification({
           prisma,
           realtime,
@@ -874,9 +968,22 @@ export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, no
           orderId: id,
           restaurantId: updated.restaurantId,
           notificationType: NOTIFICATION_TYPES.ORDER_CANCELLED,
-          title: "Order Cancelled",
-          message: `Order #${updated.orderNo || id} was cancelled.`,
-          data: { orderId: id, orderNo: updated.orderNo, status: "CANCELLED" },
+          title: prepStarted ? `⚠️ Order Cancelled (Prep Started)` : "Order Cancelled",
+          message: `Order #${updated.orderNo || id}${updated.tableNo ? ` (Table ${updated.tableNo})` : ""} was cancelled${bySuffix}.${reasonSuffix}`,
+          data: {
+            orderId: id,
+            orderNo: updated.orderNo,
+            status: "CANCELLED",
+            previousStatus: currentStatus,
+            cancellationReason,
+            cancelledByUserId,
+            cancelledByName: resolvedActorName,
+            cancelledByRole,
+            cancelledAt: now.toISOString(),
+            tableId: updated.tableId,
+            tableNo: updated.tableNo || null,
+            prepStarted,
+          },
           idempotencyKey: `order_cancelled_rest_${updated.restaurantId}_${id}`,
         }).catch(() => {});
       } catch (_) {}
@@ -1136,6 +1243,105 @@ export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, no
       }
     }
 
-    return updated;
+    return { updated, alreadyCancelled: false, prepStarted, printedKotCount, updatedTableSession };
   });
+
+  const { updated, alreadyCancelled, prepStarted, printedKotCount, updatedTableSession } = txResult;
+
+  if (!alreadyCancelled && normalizeOrderStatus(updated?.status) === "CANCELLED" && realtime) {
+    const rid = Number(updated.restaurantId || 0);
+    const staffNs = realtime?.staff;
+    const ioNs = realtime?.io;
+    const cancelPayload = {
+      orderId: updated.id,
+      orderNo: updated.orderNo,
+      restaurantId: rid,
+      tableId: updated.tableId || null,
+      tableNo: updated.tableNo || null,
+      tableSessionId: updated.tableSessionId || null,
+      status: "CANCELLED",
+      previousStatus: updated.previousStatus || null,
+      cancellationReason: updated.cancellationReason || null,
+      cancelledByUserId: updated.cancelledByUserId || null,
+      cancelledByName: updated.cancelledByName || null,
+      cancelledByRole: updated.cancelledByRole || null,
+      cancelledAt: updated.cancelledAt || new Date().toISOString(),
+      prepStarted,
+      printedKotCount,
+      kotIds: (updated.kots || []).map((k) => k.id),
+      kotNumbers: (updated.kots || []).map((k) => k.kotNo),
+    };
+
+    try {
+      if (typeof realtime.emitOrderUpdated === "function") {
+        realtime.emitOrderUpdated(updated);
+      } else if (rid) {
+        staffNs?.to?.(`restaurant:${rid}`)?.emit?.("order:updated", updated);
+        staffNs?.to?.(`restaurant_${rid}`)?.emit?.("order:updated", updated);
+        ioNs?.to?.(`restaurant_${rid}`)?.emit?.("order:updated", updated);
+        ioNs?.to?.(`restaurant:${rid}`)?.emit?.("order:updated", updated);
+        if (updated.tableSessionId) {
+          ioNs?.to?.(`session_${updated.tableSessionId}`)?.emit?.("order:status_updated", updated);
+        }
+      }
+
+      if (typeof realtime.emitOrderCancelled === "function") {
+        realtime.emitOrderCancelled(cancelPayload);
+      } else if (rid) {
+        staffNs?.to?.(`restaurant:${rid}`)?.emit?.("order:cancelled", cancelPayload);
+        staffNs?.to?.(`restaurant_${rid}`)?.emit?.("order:cancelled", cancelPayload);
+        staffNs?.to?.(`kitchen:${rid}`)?.emit?.("order:cancelled", cancelPayload);
+        ioNs?.to?.(`restaurant_${rid}`)?.emit?.("order:cancelled", cancelPayload);
+        ioNs?.to?.(`restaurant:${rid}`)?.emit?.("order:cancelled", cancelPayload);
+        if (updated.tableSessionId) {
+          ioNs?.to?.(`session_${updated.tableSessionId}`)?.emit?.("order:cancelled", cancelPayload);
+        }
+      }
+
+      if (updatedTableSession && typeof realtime.emitTableSessionUpdated === "function") {
+        realtime.emitTableSessionUpdated(updatedTableSession);
+      } else if (updatedTableSession && rid) {
+        staffNs?.to?.(`restaurant:${rid}`)?.emit?.("table:session_updated", updatedTableSession);
+        ioNs?.to?.(`restaurant_${rid}`)?.emit?.("table:session_updated", updatedTableSession);
+      }
+
+      if (rid && Array.isArray(updated.kots)) {
+        for (const kot of updated.kots) {
+          staffNs?.to?.(`restaurant:${rid}`)?.emit?.("kot:status_updated", kot);
+          staffNs?.to?.(`restaurant_${rid}`)?.emit?.("kot:status_updated", kot);
+          staffNs?.to?.(`kitchen:${rid}`)?.emit?.("kot:status_updated", kot);
+          staffNs?.to?.(`restaurant:${rid}`)?.emit?.("kot:updated", kot);
+          staffNs?.to?.(`kitchen:${rid}`)?.emit?.("kot:updated", kot);
+          staffNs?.to?.(`kitchen:${rid}`)?.emit?.("kot:cancelled", { ...kot, prepStarted, cancellationReason: updated.cancellationReason });
+          ioNs?.to?.(`restaurant_${rid}`)?.emit?.("kot:status_updated", kot);
+          ioNs?.to?.(`restaurant_${rid}`)?.emit?.("kot:updated", kot);
+        }
+        staffNs?.to?.(`kitchen:${rid}`)?.emit?.("kitchen:workload_updated", { restaurantId: rid, orderId: updated.id, status: "CANCELLED" });
+      }
+    } catch (rtErr) {
+      console.warn("[updateOrderStatus] Cancellation realtime emit warning:", rtErr?.message);
+    }
+  }
+
+  return updated;
+};
+
+export const cancelOrder = async ({ prisma, actor, orderId, reason, changedByName, realtime, req } = {}) => {
+  const cleanReason = String(reason || "").trim();
+  if (!cleanReason) {
+    const err = new Error("cancellation_reason_required");
+    err.code = "cancellation_reason_required";
+    throw err;
+  }
+  const order = await updateOrderStatus({
+    prisma,
+    actor,
+    orderId,
+    nextStatus: "CANCELLED",
+    notes: cleanReason,
+    changedByName,
+    realtime,
+    req,
+  });
+  return order;
 };

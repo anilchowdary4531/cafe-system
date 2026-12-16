@@ -99,6 +99,12 @@ describe("OwnerStaff — Staff Directory SaaS Grid Redesign", () => {
         expect(screen.getByRole("link", { name: /Attendance & Time Clock/i })).toBeInTheDocument();
         expect(screen.getByRole("link", { name: /Tasks & Checklists/i })).toBeInTheDocument();
 
+        const heading = screen.getByRole("heading", { name: /Staff Directory & Access/i });
+        const subtitle = screen.getByText(/total staff/i);
+        const nav = screen.getByRole("navigation");
+        expect(heading.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(subtitle.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
         expect(await screen.findByTestId("staff-total-count")).toHaveTextContent("3");
         expect(screen.getByTestId("staff-active-count")).toHaveTextContent("2");
         expect(screen.getByTestId("staff-inactive-count")).toHaveTextContent("1");

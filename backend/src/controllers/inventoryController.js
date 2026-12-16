@@ -115,6 +115,30 @@ export async function upsertRecipe(req, res) {
     }
 }
 
+export async function getRecipes(req, res) {
+    try {
+        const restaurantId = Number(req.params.restaurantId);
+        const recipes = await req.prisma.recipe.findMany({
+            where: { restaurantId, isActive: true },
+            include: {
+                menuItem: { select: { id: true, name: true } },
+                items: {
+                    include: {
+                        rawMaterial: {
+                            select: { id: true, name: true, unit: true, currentStock: true, minStockLevel: true },
+                        },
+                    },
+                },
+            },
+            orderBy: { id: "asc" },
+        });
+        res.send({ recipes });
+    } catch (err) {
+        console.error("Error fetching recipes:", err);
+        res.status(500).send({ message: err.message || "Failed to fetch recipes" });
+    }
+}
+
 export async function getRecipeCost(req, res) {
     try {
         const restaurantId = Number(req.params.restaurantId);

@@ -13,6 +13,30 @@ import { inferRoleFromDesignation } from "./staffSessionService.js";
  * Dispatches notifications across In-App, Socket.IO WebSockets, and FCM Push.
  * Guarantees idempotency and respects user notification preferences.
  */
+const resolveCanonicalIdempotencyKey = ({
+  recipientType,
+  restaurantId,
+  orderId,
+  notificationType,
+  idempotencyKey,
+}) => {
+  const normRecipient = String(recipientType || "").trim().toUpperCase();
+  const normType = String(notificationType || "").trim().toUpperCase();
+  const rid = Number(restaurantId || 0);
+  const oid = Number(orderId || 0);
+
+  if (
+    normRecipient === RECIPIENT_TYPES.RESTAURANT &&
+    normType === NOTIFICATION_TYPES.NEW_ORDER &&
+    rid > 0 &&
+    oid > 0
+  ) {
+    return `new_order:restaurant:${rid}:order:${oid}`;
+  }
+
+  return idempotencyKey || null;
+};
+
 export const createAndDispatchNotification = async ({
   prisma,
   realtime,
@@ -31,10 +55,18 @@ export const createAndDispatchNotification = async ({
     return null;
   }
 
+  const effectiveIdempotencyKey = resolveCanonicalIdempotencyKey({
+    recipientType,
+    restaurantId,
+    orderId,
+    notificationType,
+    idempotencyKey,
+  });
+
   // 1. Idempotency Check: Avoid creating duplicate notification rows for the same event
-  if (idempotencyKey) {
+  if (effectiveIdempotencyKey) {
     const existing = await prisma.notification.findUnique({
-      where: { idempotencyKey },
+      where: { idempotencyKey: effectiveIdempotencyKey },
     });
     if (existing) {
       // Re-emit existing notification over realtime to ensure live browsers update
@@ -138,7 +170,7 @@ export const createAndDispatchNotification = async ({
         message: String(message).trim(),
         data: data || {},
         priority: effectivePriority,
-        idempotencyKey: idempotencyKey || null,
+        idempotencyKey: effectiveIdempotencyKey,
       },
     });
 
@@ -154,9 +186,28 @@ export const createAndDispatchNotification = async ({
       }).catch(() => {});
     }
   } catch (err) {
-    // If unique constraint error on idempotencyKey occurs race-condition, fetch and return existing
-    if (String(err?.message || "").includes("Unique constraint") && idempotencyKey) {
-      return await prisma.notification.findUnique({ where: { idempotencyKey } });
+    // If unique constraint error on idempotencyKey or partial unique index occurs on concurrent race-condition, fetch and return existing
+    const isUniqueErr =
+      err?.code === "P2002" || String(err?.message || "").includes("Unique constraint");
+    if (isUniqueErr) {
+      if (effectiveIdempotencyKey) {
+        const existing = await prisma.notification.findUnique({
+          where: { idempotencyKey: effectiveIdempotencyKey },
+        });
+        if (existing) return existing;
+      }
+      if (orderId && restaurantId) {
+        const existingByOrder = await prisma.notification.findFirst({
+          where: {
+            restaurantId: Number(restaurantId),
+            orderId: Number(orderId),
+            recipientType,
+            notificationType,
+          },
+          orderBy: { id: "asc" },
+        });
+        if (existingByOrder) return existingByOrder;
+      }
     }
     console.error("[NotificationService] DB save failed:", err?.message || err);
     return null;

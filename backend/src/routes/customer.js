@@ -328,12 +328,14 @@ export default async function customerRoutes(app, deps = {}) {
         tokenPhone = "";
       }
 
-      let normalizedPhone = normalizePhone(body.phone || tokenPhone || "");
+      const rawBodyPhone = String(body.phone || "").trim();
+      let normalizedPhone = normalizePhone(rawBodyPhone || tokenPhone || "");
       let normalizedEmail = String(body.email || "").trim().toLowerCase();
       let normalizedCustomerName = String(body.customerName || "").trim();
       const normalizedTableNo = String(body.tableNumber || "").trim() || null;
       const requestedFulfillment = normalizeFulfillment(body.fulfillment || body.orderSource);
       const isPickupOrder = !normalizedTableNo && requestedFulfillment === "pickup";
+      const isDineInOrder = Boolean(normalizedTableNo) || requestedFulfillment === "dinein";
       const normalizedOrderSource = normalizedTableNo ? "QR" : isPickupOrder ? "PICKUP" : "DELIVERY";
       const normalizedDeliveryAddress = normalizeDeliveryAddress(body.deliveryAddress || body.address || body.shippingAddress || "");
       const normalizedDeliveryLocation = normalizeDeliveryLocation(body);
@@ -341,7 +343,11 @@ export default async function customerRoutes(app, deps = {}) {
       const items = body.items;
       const notes = body.notes;
 
-      if (!normalizedPhone) {
+      if (rawBodyPhone && !isValidPhone(rawBodyPhone)) {
+        return reply.code(400).send({ message: "Please enter a valid mobile number" });
+      }
+
+      if (!isDineInOrder && !normalizedPhone) {
         return reply.code(400).send({ message: "Phone number is required to continue" });
       }
 

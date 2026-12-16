@@ -79,7 +79,7 @@ export default function OwnerAnalytics() {
     const [searchParams, setSearchParams] = useSearchParams();
 
     const activeSection = searchParams.get("section") || "overview";
-    const range = searchParams.get("range") || "7d";
+    const range = searchParams.get("range") || "today";
     const startDateParam = searchParams.get("startDate") || "";
     const endDateParam = searchParams.get("endDate") || "";
 
@@ -211,7 +211,7 @@ export default function OwnerAnalytics() {
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.setAttribute("download", `${reportTitle.toLowerCase().replace(/ /g, "_")}_${data?.range || "7d"}.csv`);
+        link.setAttribute("download", `${reportTitle.toLowerCase().replace(/ /g, "_")}_${data?.range || "today"}.csv`);
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -258,6 +258,7 @@ export default function OwnerAnalytics() {
     const customerStats = data?.customerStats || {};
     const inventoryStatus = data?.inventoryStatus || {};
     const topItems = data?.charts?.topItems || [];
+    const bottomItems = data?.charts?.bottomItems || [];
     const categories = data?.charts?.categories || [];
     const alerts = data?.alerts || [];
     const notAvailable = data?.notAvailable || {};
@@ -1080,43 +1081,118 @@ export default function OwnerAnalytics() {
             {/* MENU TAB */}
             {activeSection === "menu" && (
                 <div className="space-y-6 pt-1">
-                    <div className="font-bold text-[color:var(--app-text)] text-sm mb-1 uppercase tracking-wider text-[var(--app-primary)]">
-                        MENU ITEM MOVEMENT & CATEGORY MATRIX
+                    <div className="flex items-center justify-between">
+                        <div className="font-bold text-sm uppercase tracking-wider text-[var(--app-primary)]">
+                            MENU ITEM MOVEMENT & CATEGORY MATRIX
+                        </div>
+                        {loading && (
+                            <span className="inline-flex items-center gap-1.5 text-xs theme-muted">
+                                <LoaderCircle size={13} className="animate-spin text-[var(--app-primary)]" />
+                                Updating...
+                            </span>
+                        )}
                     </div>
 
-                    <div className="grid md:grid-cols-2 gap-6">
-                        {/* TOP SELLING ITEMS */}
-                        <div>
-                            <div className="font-bold text-[color:var(--app-text)] text-sm mb-2">Top Selling Items</div>
-                            <div className="divide-y divide-[color:var(--app-border)]/20 text-xs border border-[color:var(--app-border)]/50 rounded-md p-2">
-                                {topItems.map((item, idx) => (
-                                    <div key={item.name} className="flex items-center justify-between py-1.5">
-                                        <span className="font-medium text-[color:var(--app-text)]">{idx + 1}. {item.name}</span>
-                                        <div className="flex items-center gap-4">
-                                            <span className="theme-muted">{item.qty} qty</span>
-                                            <strong className="text-[color:var(--app-text)]">{formatMoney(item.revenue)}</strong>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
+                    {topItems.length === 0 && bottomItems.length === 0 ? (
+                        <div className="rounded-md border border-[color:var(--app-border)]/50 p-6 text-center text-xs theme-muted">
+                            No menu sales recorded for this period.
                         </div>
+                    ) : (
+                        <>
+                            <div className="grid md:grid-cols-2 gap-6">
+                                {/* TOP SELLING ITEMS */}
+                                <div>
+                                    <div className="font-bold text-[color:var(--app-text)] text-sm mb-2">Top Selling Items</div>
+                                    {topItems.length === 0 ? (
+                                        <div className="rounded-md border border-[color:var(--app-border)]/50 p-4 text-center text-xs theme-muted">
+                                            No menu sales recorded for this period.
+                                        </div>
+                                    ) : (
+                                        <div className="divide-y divide-[color:var(--app-border)]/20 text-xs border border-[color:var(--app-border)]/50 rounded-md p-2">
+                                            {topItems.map((item, idx) => {
+                                                const maxQty = Math.max(1, topItems[0]?.qty || 1);
+                                                const pct = Math.min(100, Math.round(((item.qty || 0) / maxQty) * 100));
+                                                return (
+                                                    <div key={item.menuItemId ? `${item.menuItemId}-${item.name}` : `${idx}-${item.name}`} className="py-2 space-y-1">
+                                                        <div className="flex items-center justify-between gap-3">
+                                                            <div className="flex items-center gap-2 min-w-0">
+                                                                <span className="font-semibold theme-muted w-4 shrink-0">{idx + 1}.</span>
+                                                                {item.image && (
+                                                                    <img
+                                                                        src={item.image}
+                                                                        alt={item.name}
+                                                                        className="h-7 w-7 rounded object-cover shrink-0 border border-[color:var(--app-border)]/40"
+                                                                        onError={(e) => { e.currentTarget.style.display = "none"; }}
+                                                                    />
+                                                                )}
+                                                                <span className="font-medium text-[color:var(--app-text)] truncate">{item.name}</span>
+                                                            </div>
+                                                            <div className="flex items-center gap-4 shrink-0">
+                                                                <span className="theme-muted">{item.qty} qty</span>
+                                                                <strong className="text-[color:var(--app-text)]">{formatMoney(item.revenue)}</strong>
+                                                            </div>
+                                                        </div>
+                                                        <div className="h-1 w-full rounded-full bg-[color:var(--app-border)]/30 overflow-hidden">
+                                                            <div className="h-full rounded-full bg-[var(--app-primary)]" style={{ width: `${pct}%` }} />
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
 
-                        {/* LOWEST SELLING ITEMS */}
-                        <div>
-                            <div className="font-bold text-[color:var(--app-text)] text-sm mb-2">Lowest Selling Items</div>
-                            <div className="divide-y divide-[color:var(--app-border)]/20 text-xs border border-[color:var(--app-border)]/50 rounded-md p-2">
-                                {(data?.charts?.bottomItems || []).map((item, idx) => (
-                                    <div key={item.name} className="flex items-center justify-between py-1.5">
-                                        <span className="font-medium text-[color:var(--app-text)]">{idx + 1}. {item.name}</span>
-                                        <div className="flex items-center gap-4">
-                                            <span className="theme-muted">{item.qty} qty</span>
-                                            <strong className="text-[color:var(--app-text)]">{formatMoney(item.revenue)}</strong>
+                                {/* LOWEST SELLING ITEMS */}
+                                <div>
+                                    <div className="font-bold text-[color:var(--app-text)] text-sm mb-2">Lowest Selling Items</div>
+                                    {bottomItems.length === 0 ? (
+                                        <div className="rounded-md border border-[color:var(--app-border)]/50 p-4 text-center text-xs theme-muted">
+                                            No menu sales recorded for this period.
+                                        </div>
+                                    ) : (
+                                        <div className="divide-y divide-[color:var(--app-border)]/20 text-xs border border-[color:var(--app-border)]/50 rounded-md p-2">
+                                            {bottomItems.map((item, idx) => (
+                                                <div key={item.menuItemId ? `${item.menuItemId}-${item.name}` : `${idx}-${item.name}`} className="flex items-center justify-between py-2">
+                                                    <span className="font-medium text-[color:var(--app-text)]">{idx + 1}. {item.name}</span>
+                                                    <div className="flex items-center gap-4">
+                                                        <span className="theme-muted">{item.qty} qty</span>
+                                                        <strong className="text-[color:var(--app-text)]">{formatMoney(item.revenue)}</strong>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* CATEGORY PERFORMANCE */}
+                            {categories.length > 0 && (() => {
+                                const totalCatRev = categories.reduce((sum, c) => sum + Number(c.revenue || 0), 0);
+                                return (
+                                    <div>
+                                        <div className="font-bold text-[color:var(--app-text)] text-sm mb-2">Category Performance</div>
+                                        <div className="divide-y divide-[color:var(--app-border)]/20 text-xs border border-[color:var(--app-border)]/50 rounded-md p-2">
+                                            {categories.map((cat) => {
+                                                const contribPct = cat.contributionPct != null
+                                                    ? Number(cat.contributionPct)
+                                                    : (totalCatRev > 0 ? +((Number(cat.revenue || 0) / totalCatRev) * 100).toFixed(1) : 0);
+                                                return (
+                                                    <div key={cat.name} className="flex items-center justify-between py-2">
+                                                        <span className="font-medium text-[color:var(--app-text)]">{cat.name}</span>
+                                                        <div className="flex items-center gap-4">
+                                                            <span className="theme-muted">{cat.qty || 0} sold</span>
+                                                            <span className="theme-muted">{formatPct(contribPct)}</span>
+                                                            <strong className="text-[color:var(--app-text)]">{formatMoney(cat.revenue)}</strong>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
                                         </div>
                                     </div>
-                                ))}
-                            </div>
-                        </div>
-                    </div>
+                                );
+                            })()}
+                        </>
+                    )}
                 </div>
             )}
 

@@ -265,4 +265,120 @@ describe("OwnerAnalytics Component — UI and Workflow Verification", () => {
             expect(api.get).toHaveBeenCalledTimes(2);
         });
     });
+
+    it("7. Defaults to Today on initial load without range param and supports switching to other periods", async () => {
+        const todayMock = {
+            ...mockAnalyticsData,
+            range: "today",
+            dateDisplayLabel: "Today · 15 December 2026",
+        };
+        api.get.mockResolvedValue({ data: todayMock });
+
+        render(
+            <MemoryRouter initialEntries={["/owner/analytics"]}>
+                <OwnerAnalytics />
+            </MemoryRouter>
+        );
+
+        await screen.findByText(/Café King Test Intelligence/i);
+
+        // Initial API request uses range: "today" directly (never "7d")
+        expect(api.get).toHaveBeenCalledTimes(1);
+        expect(api.get).toHaveBeenCalledWith(
+            "/owner/1/analytics",
+            expect.objectContaining({
+                params: { range: "today" },
+            })
+        );
+
+        // Today button is highlighted as active and date label reflects Today
+        const todayBtn = screen.getByRole("button", { name: "Today" });
+        expect(todayBtn.className).toContain("bg-[var(--app-primary)]");
+        expect(screen.getByText("Today · 15 December 2026")).toBeInTheDocument();
+
+        // Switching to 7 Days triggers 7d fetch
+        fireEvent.click(screen.getByRole("button", { name: "7 Days" }));
+        await waitFor(() => {
+            expect(api.get).toHaveBeenLastCalledWith(
+                "/owner/1/analytics",
+                expect.objectContaining({
+                    params: { range: "7d" },
+                })
+            );
+        });
+
+        // Switching to Yesterday triggers yesterday fetch
+        fireEvent.click(screen.getByRole("button", { name: "Yesterday" }));
+        await waitFor(() => {
+            expect(api.get).toHaveBeenLastCalledWith(
+                "/owner/1/analytics",
+                expect.objectContaining({
+                    params: { range: "yesterday" },
+                })
+            );
+        });
+
+        // Switching to 30 Days triggers 30d fetch
+        fireEvent.click(screen.getByRole("button", { name: "30 Days" }));
+        await waitFor(() => {
+            expect(api.get).toHaveBeenLastCalledWith(
+                "/owner/1/analytics",
+                expect.objectContaining({
+                    params: { range: "30d" },
+                })
+            );
+        });
+    });
+
+    it("8. Menu tab displays Top Selling Items, Lowest Selling Items, and empty state when no sales exist", async () => {
+        const menuData = {
+            ...mockAnalyticsData,
+            range: "today",
+            charts: {
+                ...mockAnalyticsData.charts,
+                topItems: [
+                    { menuItemId: 1, name: "Espresso", image: "https://example.com/espresso.jpg", qty: 40, revenue: 4800 },
+                    { menuItemId: 2, name: "Butter Croissant", image: null, qty: 5, revenue: 750 },
+                ],
+                bottomItems: [
+                    { menuItemId: 2, name: "Butter Croissant", qty: 5, revenue: 750 },
+                    { menuItemId: 1, name: "Espresso", qty: 40, revenue: 4800 },
+                ],
+                categories: [
+                    { name: "Beverages", qty: 40, revenue: 4800, contributionPct: 86.5 },
+                    { name: "Bakery", qty: 5, revenue: 750, contributionPct: 13.5 },
+                ],
+            },
+        };
+        api.get.mockResolvedValueOnce({ data: menuData });
+
+        render(
+            <MemoryRouter initialEntries={["/owner/analytics?section=menu"]}>
+                <OwnerAnalytics />
+            </MemoryRouter>
+        );
+
+        expect(await screen.findByText("Top Selling Items")).toBeInTheDocument();
+        expect(screen.getByText("Lowest Selling Items")).toBeInTheDocument();
+        expect(screen.getByText("Category Performance")).toBeInTheDocument();
+        expect(screen.getByText("Espresso")).toBeInTheDocument();
+        expect(screen.getByAltText("Espresso")).toHaveAttribute("src", "https://example.com/espresso.jpg");
+        expect(screen.getByText("1. Butter Croissant")).toBeInTheDocument();
+        expect(screen.getAllByText("40 qty").length).toBeGreaterThan(0);
+        expect(screen.getAllByText("₹4,800.00").length).toBeGreaterThan(0);
+        expect(screen.getByText("86.5%")).toBeInTheDocument();
+        expect(screen.getByText("40 sold")).toBeInTheDocument();
+
+        // Switching to Yesterday with empty menu sales shows empty state message
+        api.get.mockResolvedValueOnce({
+            data: {
+                ...mockAnalyticsData,
+                range: "yesterday",
+                charts: { ...mockAnalyticsData.charts, topItems: [], bottomItems: [] },
+            },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Yesterday" }));
+
+        expect(await screen.findByText("No menu sales recorded for this period.")).toBeInTheDocument();
+    });
 });

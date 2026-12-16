@@ -1,6 +1,7 @@
 import defaultPrisma from "../prisma.js";
 import { logAuditEvent } from "./auditLogService.js";
 import { emitToKitchen } from "../realtime/socketServer.js";
+import { ensurePrintModeRoutedKotsPreparing } from "./kotService.js";
 
 /**
  * Custom Error Class with HTTP status code support
@@ -27,6 +28,9 @@ export const getKitchenConfig = async ({ prisma = defaultPrisma, restaurantId } 
       id: true,
       kitchenAssignmentMode: true,
       kitchenSelfPickScope: true,
+      kitchenHandsFreeMode: true,
+      kitchenDefaultPrepMinutes: true,
+      kitchenPrintServingMode: true,
     },
   });
 
@@ -36,23 +40,44 @@ export const getKitchenConfig = async ({ prisma = defaultPrisma, restaurantId } 
     ok: true,
     mode: restaurant.kitchenAssignmentMode || "DISPATCHER",
     scope: restaurant.kitchenSelfPickScope || "ITEMS",
+    handsFreeMode: false,
+    defaultPrepMinutes: Number(restaurant.kitchenDefaultPrepMinutes || 15),
+    printServingMode: Boolean(restaurant.kitchenPrintServingMode),
   };
 };
 
 /**
- * 2. Update kitchen configuration (mode & scope)
+ * 2. Update kitchen configuration (mode, scope, handsFreeMode & defaultPrepMinutes)
  */
+const isPrivilegedKitchenActor = (actor) => {
+  if (!actor) return false;
+  const role = String(actor.role || "").trim().toUpperCase();
+  const designation = String(actor.designation || "").trim().toLowerCase();
+  if (["OWNER", "ADMIN", "SUPER_ADMIN", "MANAGER"].includes(role)) return true;
+  if (role === "CHEF" && (designation.includes("senior") || designation.includes("head") || designation.includes("executive") || designation.includes("lead"))) {
+    return true;
+  }
+  return false;
+};
+
 export const updateKitchenConfig = async ({
   prisma = defaultPrisma,
   restaurantId,
   mode,
   scope,
+  handsFreeMode,
+  defaultPrepMinutes,
+  printServingMode,
   actor = null,
   req = null,
   realtime = null,
 } = {}) => {
   const rid = Number(restaurantId);
   if (!rid) throw new KitchenAssignmentError("Invalid restaurant ID", 400, "INVALID_RESTAURANT");
+
+  if (actor && !isPrivilegedKitchenActor(actor)) {
+    throw new KitchenAssignmentError("Only Senior Chef, Manager, or Owner can update kitchen configuration.", 403, "FORBIDDEN_KITCHEN_CONFIG");
+  }
 
   const validModes = ["DISPATCHER", "SELF_PICK"];
   const validScopes = ["ITEMS", "KOTS", "BOTH"];
@@ -68,15 +93,41 @@ export const updateKitchenConfig = async ({
     throw new KitchenAssignmentError(`Invalid self-pick scope: ${scope}. Allowed: ${validScopes.join(", ")}`, 400, "INVALID_SCOPE");
   }
 
+  if (handsFreeMode !== undefined && typeof handsFreeMode !== "boolean") {
+    throw new KitchenAssignmentError("Invalid handsFreeMode: must be a boolean", 400, "INVALID_HANDS_FREE_MODE");
+  }
+
+  if (printServingMode !== undefined && typeof printServingMode !== "boolean") {
+    throw new KitchenAssignmentError("Invalid printServingMode: must be a boolean", 400, "INVALID_PRINT_SERVING_MODE");
+  }
+
+  let normalizedPrepMinutes;
+  if (defaultPrepMinutes !== undefined) {
+    const parsed = Number(defaultPrepMinutes);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 180) {
+      throw new KitchenAssignmentError("Invalid defaultPrepMinutes: must be an integer between 1 and 180", 400, "INVALID_DEFAULT_PREP_MINUTES");
+    }
+    normalizedPrepMinutes = parsed;
+  }
+
   const existing = await prisma.restaurant.findUnique({
     where: { id: rid },
-    select: { id: true, kitchenAssignmentMode: true, kitchenSelfPickScope: true },
+    select: {
+      id: true,
+      kitchenAssignmentMode: true,
+      kitchenSelfPickScope: true,
+      kitchenHandsFreeMode: true,
+      kitchenDefaultPrepMinutes: true,
+      kitchenPrintServingMode: true,
+    },
   });
   if (!existing) throw new KitchenAssignmentError("Restaurant not found", 404, "RESTAURANT_NOT_FOUND");
 
   const updateData = {};
   if (normalizedMode) updateData.kitchenAssignmentMode = normalizedMode;
   if (normalizedScope) updateData.kitchenSelfPickScope = normalizedScope;
+  if (normalizedPrepMinutes !== undefined) updateData.kitchenDefaultPrepMinutes = normalizedPrepMinutes;
+  if (typeof printServingMode === "boolean") updateData.kitchenPrintServingMode = printServingMode;
 
   const updated = await prisma.restaurant.update({
     where: { id: rid },
@@ -85,6 +136,9 @@ export const updateKitchenConfig = async ({
       id: true,
       kitchenAssignmentMode: true,
       kitchenSelfPickScope: true,
+      kitchenHandsFreeMode: true,
+      kitchenDefaultPrepMinutes: true,
+      kitchenPrintServingMode: true,
     },
   });
 
@@ -97,8 +151,20 @@ export const updateKitchenConfig = async ({
     entity: "RESTAURANT_KITCHEN_CONFIG",
     entityId: String(rid),
     details: {
-      previous: { mode: existing.kitchenAssignmentMode, scope: existing.kitchenSelfPickScope },
-      updated: { mode: updated.kitchenAssignmentMode, scope: updated.kitchenSelfPickScope },
+      previous: {
+        mode: existing.kitchenAssignmentMode,
+        scope: existing.kitchenSelfPickScope,
+        handsFreeMode: Boolean(existing.kitchenHandsFreeMode),
+        defaultPrepMinutes: Number(existing.kitchenDefaultPrepMinutes || 15),
+        printServingMode: Boolean(existing.kitchenPrintServingMode),
+      },
+      updated: {
+        mode: updated.kitchenAssignmentMode,
+        scope: updated.kitchenSelfPickScope,
+        handsFreeMode: Boolean(updated.kitchenHandsFreeMode),
+        defaultPrepMinutes: Number(updated.kitchenDefaultPrepMinutes || 15),
+        printServingMode: Boolean(updated.kitchenPrintServingMode),
+      },
     },
     req,
   });
@@ -107,6 +173,9 @@ export const updateKitchenConfig = async ({
     ok: true,
     mode: updated.kitchenAssignmentMode,
     scope: updated.kitchenSelfPickScope,
+    handsFreeMode: false,
+    defaultPrepMinutes: Number(updated.kitchenDefaultPrepMinutes || 15),
+    printServingMode: Boolean(updated.kitchenPrintServingMode),
   };
 
   // Emit realtime event to kitchen
@@ -119,6 +188,14 @@ export const updateKitchenConfig = async ({
     event: "kitchen:config_updated",
     payload,
   });
+
+  if (updated.kitchenPrintServingMode) {
+    await ensurePrintModeRoutedKotsPreparing({
+      prisma,
+      restaurantId: rid,
+      realtime: { io, staff },
+    }).catch(() => null);
+  }
 
   return payload;
 };
@@ -148,6 +225,7 @@ export const getKitchenWorkload = async ({ prisma = defaultPrisma, restaurantId 
       role: true,
       designation: true,
       isActive: true,
+      maxActiveItems: true,
     },
     orderBy: { name: "asc" },
   });
@@ -180,7 +258,7 @@ export const getKitchenWorkload = async ({ prisma = defaultPrisma, restaurantId 
       pending: 0,
       preparing: 0,
       ready: 0,
-      capacity: 10,
+      capacity: Number(chef.maxActiveItems) > 0 ? Number(chef.maxActiveItems) : 10,
     });
   }
 
@@ -676,6 +754,96 @@ export const reassignItem = async ({
 };
 
 /**
+ * 7b. Unassign chef from a KOT item and return it to the Unassigned Work Queue
+ */
+export const unassignItem = async ({
+  prisma = defaultPrisma,
+  restaurantId,
+  itemId,
+  actor = null,
+  req = null,
+  realtime = null,
+} = {}) => {
+  const rid = Number(restaurantId);
+  const targetItemId = Number(itemId);
+  if (!rid || !targetItemId) {
+    throw new KitchenAssignmentError("restaurantId and itemId are required", 400, "MISSING_PARAMS");
+  }
+
+  if (actor && !isPrivilegedKitchenActor(actor)) {
+    throw new KitchenAssignmentError("Only Senior Chef, Manager, or Owner can unassign items.", 403, "FORBIDDEN_UNASSIGN");
+  }
+
+  const item = await prisma.kitchenOrderTicketItem.findFirst({
+    where: {
+      kot: { restaurantId: rid },
+      OR: [{ id: targetItemId }, { orderItemId: targetItemId }],
+    },
+    include: { kot: true },
+  });
+
+  if (!item) {
+    throw new KitchenAssignmentError("KOT item not found", 404, "ITEM_NOT_FOUND");
+  }
+
+  const st = String(item.status || "").toUpperCase();
+  if (["READY", "SERVED", "DELIVERED", "CANCELLED"].includes(st)) {
+    throw new KitchenAssignmentError(`Cannot unassign item with status ${st}`, 409, "INVALID_ITEM_STATUS");
+  }
+
+  const previousChefId = item.assignedChefId || null;
+  const updatedItem = await prisma.kitchenOrderTicketItem.update({
+    where: { id: item.id },
+    data: {
+      assignedChefId: null,
+      assignedChefName: null,
+      assignedByUserId: null,
+      assignedByName: null,
+      assignedAt: null,
+    },
+  });
+
+  if (prisma.auditLog?.create) {
+    await prisma.auditLog
+      .create({
+        data: {
+          restaurantId: rid,
+          actorUserId: actor?.userId || null,
+          actorName: actor?.userName || actor?.name || "Senior Chef",
+          actorRole: actor?.role || "CHEF",
+          action: "KITCHEN_ITEM_UNASSIGNED",
+          entity: "KitchenOrderTicketItem",
+          entityId: String(item.id),
+          details: { kotId: item.kotId, previousChefId },
+        },
+      })
+      .catch(() => {});
+  }
+
+  const workload = await getKitchenWorkload({ prisma, restaurantId: rid }).catch(() => null);
+  const io = realtime?.io;
+  const staff = realtime?.staff;
+  if (io) {
+    io.to(`restaurant_${rid}`).emit("kitchen:item_unassigned", { kotId: item.kotId, itemId: item.id, item: updatedItem });
+    io.to(`restaurant:${rid}`).emit("kitchen:item_unassigned", { kotId: item.kotId, itemId: item.id, item: updatedItem });
+    if (workload) {
+      io.to(`restaurant_${rid}`).emit("kitchen:workload_updated", workload);
+      io.to(`restaurant:${rid}`).emit("kitchen:workload_updated", workload);
+    }
+  }
+  if (staff) {
+    staff.to(`restaurant_${rid}`).emit("kitchen:item_unassigned", { kotId: item.kotId, itemId: item.id, item: updatedItem });
+    staff.to(`restaurant:${rid}`).emit("kitchen:item_unassigned", { kotId: item.kotId, itemId: item.id, item: updatedItem });
+    if (workload) {
+      staff.to(`restaurant_${rid}`).emit("kitchen:workload_updated", workload);
+      staff.to(`restaurant:${rid}`).emit("kitchen:workload_updated", workload);
+    }
+  }
+
+  return { ok: true, item: updatedItem, workload };
+};
+
+/**
  * 8. Fetch assigned items for an individual chef station
  */
 export const getChefAssignedItems = async ({
@@ -721,11 +889,20 @@ export const getChefAssignedItems = async ({
         select: {
           id: true,
           kotNo: true,
+          orderId: true,
           tableNo: true,
+          stationId: true,
+          stationName: true,
           status: true,
           priority: true,
+          printed: true,
+          printStatus: true,
+          printError: true,
           createdAt: true,
           restaurantId: true,
+          tableSessionId: true,
+          tableSession: { select: { tableId: true } },
+          order: { select: { orderNo: true, tableSession: { select: { tableId: true } } } },
         },
       },
     },
@@ -738,12 +915,22 @@ export const getChefAssignedItems = async ({
 
   const formattedItems = items.map((it) => {
     const elapsedMinutes = Math.floor((Date.now() - new Date(it.assignedAt || it.createdAt).getTime()) / 60000);
+    const resolvedTableId = it.kot?.tableSession?.tableId || it.kot?.order?.tableSession?.tableId || null;
     return {
       id: it.id,
+      restaurantId: it.kot.restaurantId || rid,
       kotId: it.kotId,
       kotNumber: it.kot.kotNo,
       kotNo: it.kot.kotNo,
+      orderId: it.kot.orderId || null,
+      orderNo: it.kot.order?.orderNo || null,
+      tableId: resolvedTableId,
       tableNo: it.kot.tableNo,
+      stationId: it.kot.stationId || null,
+      stationName: it.kot.stationName || "Kitchen",
+      printed: Boolean(it.kot.printed),
+      printStatus: it.kot.printStatus || (it.kot.printed ? "PRINTED" : "NOT_PRINTED"),
+      printError: it.kot.printError || null,
       priority: it.kot.priority,
       name: it.itemName,
       itemName: it.itemName,
@@ -1080,36 +1267,91 @@ export const selfPickKot = async ({
 /**
  * 11. Fetch available work (unassigned items / KOTs) for chefs in SELF_PICK mode
  */
-export const getAvailableKitchenWork = async ({ prisma = defaultPrisma, restaurantId } = {}) => {
+export const getAvailableKitchenWork = async ({ prisma = defaultPrisma, restaurantId, chefId = null } = {}) => {
   const rid = Number(restaurantId);
   if (!rid) throw new KitchenAssignmentError("Invalid restaurant ID", 400, "INVALID_RESTAURANT");
 
   const config = await getKitchenConfig({ prisma, restaurantId: rid });
+  const isPrintServingMode = Boolean(config.printServingMode);
 
-  if (config.mode !== "SELF_PICK") {
+  if (!isPrintServingMode && config.mode !== "SELF_PICK") {
     return {
       ok: true,
       mode: "DISPATCHER",
       scope: config.scope,
+      printServingMode: false,
       availableItems: [],
       availableKots: [],
     };
   }
 
+  // Optional station scoping when chefId is provided:
+  // If the chef is assigned to a specific KitchenStation, only return work for that station
+  // (plus stationId=null if that station is the restaurant default).
+  let allowedStationIds = null;
+  if (chefId && typeof prisma.user?.findFirst === "function") {
+    const chef = await prisma.user.findFirst({
+      where: { id: Number(chefId), restaurantId: rid },
+      select: {
+        id: true,
+        role: true,
+        designation: true,
+        assignedStationId: true,
+        assignedStation: { select: { id: true, name: true, code: true, isDefault: true } },
+      },
+    }).catch(() => null);
+
+    const desig = String(chef?.designation || "").toUpperCase();
+    const isSenior =
+      chef &&
+      (["OWNER", "MANAGER", "SUPER_ADMIN"].includes(String(chef.role || "").toUpperCase()) ||
+        desig.includes("SENIOR") ||
+        desig.includes("HEAD") ||
+        desig.includes("EXECUTIVE") ||
+        desig.includes("LEAD"));
+
+    if (chef && !isSenior) {
+      let station = chef.assignedStation || null;
+      if (!station && chef.designation && typeof prisma.kitchenStation?.findMany === "function") {
+        const stations = await prisma.kitchenStation.findMany({
+          where: { restaurantId: rid, isActive: true },
+          select: { id: true, name: true, code: true, isDefault: true },
+        }).catch(() => []);
+        const desigLower = String(chef.designation).toLowerCase();
+        station =
+          stations.find(
+            (s) =>
+              (s.name && desigLower.includes(String(s.name).toLowerCase())) ||
+              (s.code && desigLower.includes(String(s.code).toLowerCase()))
+          ) || null;
+      }
+      if (station?.id) {
+        allowedStationIds = { id: Number(station.id), includeNull: Boolean(station.isDefault) };
+      }
+    }
+  }
+
   let availableItems = [];
   let availableKots = [];
 
-  const includeItems = config.scope === "ITEMS" || config.scope === "BOTH";
-  const includeKots = config.scope === "KOTS" || config.scope === "BOTH";
+  const includeItems = isPrintServingMode || config.scope === "ITEMS" || config.scope === "BOTH";
+  const includeKots = isPrintServingMode || config.scope === "KOTS" || config.scope === "BOTH";
+  const eligibleStatuses = isPrintServingMode ? ["PENDING", "ACCEPTED", "PREPARING"] : ["PENDING", "ACCEPTED"];
+  const kotStationFilter = allowedStationIds
+    ? allowedStationIds.includeNull
+      ? { OR: [{ stationId: allowedStationIds.id }, { stationId: null }] }
+      : { stationId: allowedStationIds.id }
+    : {};
 
   if (includeItems) {
     const rawItems = await prisma.kitchenOrderTicketItem.findMany({
       where: {
         assignedChefId: null,
-        status: { in: ["PENDING", "ACCEPTED"] },
+        status: { in: eligibleStatuses },
         kot: {
           restaurantId: rid,
           status: { notIn: ["CANCELLED", "SERVED", "DELIVERED"] },
+          ...kotStationFilter,
         },
       },
       include: {
@@ -1117,11 +1359,20 @@ export const getAvailableKitchenWork = async ({ prisma = defaultPrisma, restaura
           select: {
             id: true,
             kotNo: true,
+            orderId: true,
             tableNo: true,
+            stationId: true,
+            stationName: true,
             status: true,
             priority: true,
+            printed: true,
+            printStatus: true,
+            printError: true,
             createdAt: true,
             restaurantId: true,
+            tableSessionId: true,
+            tableSession: { select: { tableId: true } },
+            order: { select: { orderNo: true, tableSession: { select: { tableId: true } } } },
           },
         },
       },
@@ -1133,12 +1384,22 @@ export const getAvailableKitchenWork = async ({ prisma = defaultPrisma, restaura
 
     availableItems = rawItems.map((it) => {
       const elapsedMinutes = Math.floor((Date.now() - new Date(it.createdAt).getTime()) / 60000);
+      const resolvedTableId = it.kot?.tableSession?.tableId || it.kot?.order?.tableSession?.tableId || null;
       return {
         id: it.id,
+        restaurantId: it.kot.restaurantId || rid,
         kotId: it.kotId,
         kotNumber: it.kot.kotNo,
         kotNo: it.kot.kotNo,
+        orderId: it.kot.orderId,
+        orderNo: it.kot.order?.orderNo || null,
+        tableId: resolvedTableId,
         tableNo: it.kot.tableNo,
+        stationId: it.kot.stationId || null,
+        stationName: it.kot.stationName || "Kitchen",
+        printed: Boolean(it.kot.printed),
+        printStatus: it.kot.printStatus || (it.kot.printed ? "PRINTED" : "NOT_PRINTED"),
+        printError: it.kot.printError || null,
         priority: it.kot.priority,
         name: it.itemName,
         itemName: it.itemName,
@@ -1159,20 +1420,23 @@ export const getAvailableKitchenWork = async ({ prisma = defaultPrisma, restaura
       where: {
         restaurantId: rid,
         status: { notIn: ["CANCELLED", "SERVED", "DELIVERED"] },
+        ...kotStationFilter,
         items: {
           some: {
             assignedChefId: null,
-            status: { in: ["PENDING", "ACCEPTED"] },
+            status: { in: eligibleStatuses },
           },
         },
       },
       include: {
+        order: { select: { orderNo: true } },
         items: {
           select: {
             id: true,
             itemName: true,
             qty: true,
             variantName: true,
+            notes: true,
             status: true,
             assignedChefId: true,
             assignedChefName: true,
@@ -1187,12 +1451,19 @@ export const getAvailableKitchenWork = async ({ prisma = defaultPrisma, restaura
 
     availableKots = rawKots.map((k) => {
       const elapsedMinutes = Math.floor((Date.now() - new Date(k.createdAt).getTime()) / 60000);
-      const unassignedCount = k.items.filter((it) => it.assignedChefId === null && (it.status === "PENDING" || it.status === "ACCEPTED")).length;
+      const unassignedCount = k.items.filter((it) => it.assignedChefId === null && eligibleStatuses.includes(it.status)).length;
       return {
         id: k.id,
         kotNumber: k.kotNo,
         kotNo: k.kotNo,
+        orderId: k.orderId,
+        orderNo: k.order?.orderNo || null,
         tableNo: k.tableNo,
+        stationId: k.stationId || null,
+        stationName: k.stationName || "Kitchen",
+        printed: Boolean(k.printed),
+        printStatus: k.printStatus || (k.printed ? "PRINTED" : "NOT_PRINTED"),
+        printError: k.printError || null,
         status: k.status,
         priority: k.priority,
         elapsedMinutes,
@@ -1212,6 +1483,7 @@ export const getAvailableKitchenWork = async ({ prisma = defaultPrisma, restaura
     ok: true,
     mode: config.mode,
     scope: config.scope,
+    printServingMode: isPrintServingMode,
     availableItems,
     availableKots,
   };
@@ -1715,8 +1987,9 @@ export const getServerHistory = async ({
         "FORBIDDEN_HISTORY_ACCESS"
       );
     }
-    // Default to the requesting server's identity
-    effectiveServerId = actorId;
+    // Only filter by serverId when explicitly requested; otherwise include all valid restaurant deliveries
+    // (including deliveries performed by assigned servers, owners, and other authorized roles).
+    effectiveServerId = sId || null;
   }
 
   if (effectiveServerId) {
@@ -1756,6 +2029,8 @@ export const getServerHistory = async ({
   if (effectiveServerId) {
     andClauses.push({
       OR: [
+        { deliveredByUserId: effectiveServerId },
+        { pickedUpByUserId: effectiveServerId },
         { kot: { waiterId: effectiveServerId } },
         { kot: { order: { createdByUserId: effectiveServerId } } },
         { kot: { tableSession: { waiterId: effectiveServerId } } },
@@ -1835,8 +2110,18 @@ export const getServerHistory = async ({
     if (timeFilter.gte || timeFilter.lte) {
       andClauses.push({
         OR: [
-          { readyAt: timeFilter },
-          { createdAt: timeFilter },
+          { deliveredAt: timeFilter },
+          {
+            AND: [
+              { deliveredAt: null },
+              {
+                OR: [
+                  { readyAt: timeFilter },
+                  { AND: [{ readyAt: null }, { createdAt: timeFilter }] },
+                ],
+              },
+            ],
+          },
         ],
       });
     }
@@ -1932,6 +2217,7 @@ export const getServerHistory = async ({
       },
     },
     orderBy: [
+      { deliveredAt: "desc" },
       { kot: { updatedAt: "desc" } },
       { id: "desc" },
     ],
@@ -1948,7 +2234,11 @@ export const getServerHistory = async ({
   const yesterdayKey = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(yesterdayDate);
 
   const formattedItems = rawItems.map((it) => {
-    const servedDate = it.readyAt ? new Date(it.readyAt) : new Date(it.createdAt);
+    const servedDate = it.deliveredAt
+      ? new Date(it.deliveredAt)
+      : it.readyAt
+        ? new Date(it.readyAt)
+        : new Date(it.createdAt);
     const sDate = new Date(servedDate);
     const dateKey = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(sDate);
 
@@ -1975,6 +2265,8 @@ export const getServerHistory = async ({
       hour12: true,
     }).format(sDate);
 
+    const deliveredActorName = it.deliveredByName || it.kot?.waiterName || null;
+
     return {
       id: it.id,
       orderItemId: it.orderItemId,
@@ -1997,14 +2289,19 @@ export const getServerHistory = async ({
       selectedModifiers: it.selectedModifiers,
       notes: it.notes,
       status: "SERVED",
+      deliveryStatus: "DELIVERED",
+      rawStatus: it.status,
       priority: it.kot?.priority || "NORMAL",
       chefName: it.assignedChefName || it.preparedByName || null,
-      waiterName: it.kot?.waiterName || it.kot?.order?.customerName || null,
-      serverName: it.kot?.waiterName || it.kot?.order?.customerName || null,
+      waiterName: it.kot?.waiterName || null,
+      deliveredByUserId: it.deliveredByUserId || null,
+      deliveredByName: deliveredActorName,
+      serverName: deliveredActorName,
       completedTime: servedTime,
       servedTime,
       dateKey,
       dateHeading,
+      deliveredAt: it.deliveredAt ? new Date(it.deliveredAt).toISOString() : null,
       servedAt: sDate.toISOString(),
       readyAt: it.readyAt ? new Date(it.readyAt).toISOString() : null,
       startedAt: it.startedAt ? new Date(it.startedAt).toISOString() : null,

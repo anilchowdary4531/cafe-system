@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import KitchenServiceQueue from "../components/server/KitchenServiceQueue";
+import { DEFAULT_DELIVERED_DATE_FILTER } from "../utils/deliveryDateFilter";
 import {
     AlertTriangle,
     Bell,
@@ -7,7 +9,9 @@ import {
     CalendarPlus,
     Check,
     ChefHat,
+    ChevronDown,
     Clock,
+    Columns3,
     ConciergeBell,
     Filter,
     Grid,
@@ -24,6 +28,7 @@ import {
     Search,
     Settings2,
     ShoppingBag,
+    SlidersHorizontal,
     Sparkles,
     Trash2,
     Unlock,
@@ -32,6 +37,8 @@ import {
     UserPlus,
     Users,
     UtensilsCrossed,
+    X,
+    XCircle,
 } from "lucide-react";
 import axios from "axios";
 import { useAuth } from "../context/AuthContext";
@@ -332,8 +339,21 @@ export default function Server() {
         dinner: { start: "16:00", end: "23:00" },
     });
 
-    // Group section filter: "ALL" | section name
-    const [activeSectionFilter, setActiveSectionFilter] = useState("ALL");
+    // Group section & table filters: "ALL" | section name / table id
+    const [activeSectionFilter, setActiveSectionFilter] = useState(() => {
+        try {
+            return sessionStorage.getItem(`server_section_filter_${restaurantId}`) || "ALL";
+        } catch {
+            return "ALL";
+        }
+    });
+    const [selectedTableFilter, setSelectedTableFilter] = useState(() => {
+        try {
+            return sessionStorage.getItem(`server_table_filter_${restaurantId}`) || "ALL";
+        } catch {
+            return "ALL";
+        }
+    });
     const [searchQuery, setSearchQuery] = useState("");
 
     // Modal & Drawer States
@@ -345,6 +365,110 @@ export default function Server() {
     const [isShiftConfigOpen, setIsShiftConfigOpen] = useState(false);
     const [isReservationModalOpen, setIsReservationModalOpen] = useState(false);
     const [editingReservation, setEditingReservation] = useState(null);
+    const [isServiceQueueOpen, setIsServiceQueueOpen] = useState(false);
+    const [serviceQueueTab, setServiceQueueTab] = useState("READY");
+    const [deliveredDateFilter, setDeliveredDateFilter] = useState(DEFAULT_DELIVERED_DATE_FILTER);
+    const serviceQueueTriggerRef = useRef(null);
+    const serviceQueuePanelRef = useRef(null);
+
+    const [isMealPeriodOpen, setIsMealPeriodOpen] = useState(false);
+    const mealPeriodTriggerRef = useRef(null);
+    const mealPeriodPanelRef = useRef(null);
+
+    const TABLE_COLUMN_OPTIONS = [
+        { key: "seats", label: "Seats" },
+        { key: "section", label: "Section" },
+        { key: "status", label: "Status" },
+        { key: "orderDetails", label: "Order Details" },
+        { key: "server", label: "Assigned Server" },
+        { key: "actions", label: "Actions" },
+    ];
+    const [isColumnVisibilityOpen, setIsColumnVisibilityOpen] = useState(false);
+    const [visibleColumns, setVisibleColumns] = useState({
+        seats: true,
+        section: true,
+        status: true,
+        orderDetails: true,
+        server: true,
+        actions: true,
+    });
+    const columnVisibilityTriggerRef = useRef(null);
+    const columnVisibilityPanelRef = useRef(null);
+
+    useEffect(() => {
+        if (!isColumnVisibilityOpen) return undefined;
+        const handleKeyDown = (e) => {
+            if (e.key === "Escape") {
+                setIsColumnVisibilityOpen(false);
+            }
+        };
+        const handleMouseDown = (e) => {
+            const target = e.target;
+            if (
+                columnVisibilityPanelRef.current?.contains(target) ||
+                columnVisibilityTriggerRef.current?.contains(target)
+            ) {
+                return;
+            }
+            setIsColumnVisibilityOpen(false);
+        };
+        window.addEventListener("keydown", handleKeyDown);
+        document.addEventListener("mousedown", handleMouseDown);
+        return () => {
+            window.removeEventListener("keydown", handleKeyDown);
+            document.removeEventListener("mousedown", handleMouseDown);
+        };
+    }, [isColumnVisibilityOpen]);
+
+    useEffect(() => {
+        if (!isMealPeriodOpen) return undefined;
+        const handleKeyDown = (e) => {
+            if (e.key === "Escape") {
+                setIsMealPeriodOpen(false);
+            }
+        };
+        const handleMouseDown = (e) => {
+            const target = e.target;
+            if (
+                mealPeriodPanelRef.current?.contains(target) ||
+                mealPeriodTriggerRef.current?.contains(target)
+            ) {
+                return;
+            }
+            setIsMealPeriodOpen(false);
+        };
+        window.addEventListener("keydown", handleKeyDown);
+        document.addEventListener("mousedown", handleMouseDown);
+        return () => {
+            window.removeEventListener("keydown", handleKeyDown);
+            document.removeEventListener("mousedown", handleMouseDown);
+        };
+    }, [isMealPeriodOpen]);
+
+    useEffect(() => {
+        if (!isServiceQueueOpen) return undefined;
+        const handleKeyDown = (e) => {
+            if (e.key === "Escape") {
+                setIsServiceQueueOpen(false);
+            }
+        };
+        const handleMouseDown = (e) => {
+            const target = e.target;
+            if (
+                serviceQueuePanelRef.current?.contains(target) ||
+                serviceQueueTriggerRef.current?.contains(target)
+            ) {
+                return;
+            }
+            setIsServiceQueueOpen(false);
+        };
+        window.addEventListener("keydown", handleKeyDown);
+        document.addEventListener("mousedown", handleMouseDown);
+        return () => {
+            window.removeEventListener("keydown", handleKeyDown);
+            document.removeEventListener("mousedown", handleMouseDown);
+        };
+    }, [isServiceQueueOpen]);
 
     // Ordering / Selected Table state
     const [selectedTable, setSelectedTable] = useState(null);
@@ -353,6 +477,12 @@ export default function Server() {
     const [customizingItem, setCustomizingItem] = useState(null);
     const [placingOrder, setPlacingOrder] = useState(false);
     const placingOrderRef = useRef(false);
+    const [cancelOrderTarget, setCancelOrderTarget] = useState(null);
+    const [cancelReasonPreset, setCancelReasonPreset] = useState("Mistakenly placed");
+    const [cancelCustomReason, setCancelCustomReason] = useState("");
+    const [cancellingOrder, setCancellingOrder] = useState(false);
+    const [cancelError, setCancelError] = useState("");
+    const [sessionCancelledOrdersByTable, setSessionCancelledOrdersByTable] = useState({});
 
     // Authoritative table state overrides driven by realtime events & immediate releases
     const [tableOverrides, setTableOverrides] = useState({});
@@ -474,9 +604,52 @@ export default function Server() {
         }
     );
 
+    const serviceQueueUrl = useMemo(() => {
+        if (!restaurantId) return null;
+        const params = new URLSearchParams({
+            restaurantId: String(restaurantId),
+            deliveredRange: String(deliveredDateFilter?.range || "today"),
+        });
+        if (deliveredDateFilter?.range === "specific" && deliveredDateFilter?.date) {
+            params.set("deliveredDate", deliveredDateFilter.date);
+        }
+        if (deliveredDateFilter?.range === "custom") {
+            if (deliveredDateFilter.from) params.set("deliveredFrom", deliveredDateFilter.from);
+            if (deliveredDateFilter.to) params.set("deliveredTo", deliveredDateFilter.to);
+        }
+        return `/api/v1/staff/kitchen-service-queue?${params.toString()}`;
+    }, [restaurantId, deliveredDateFilter]);
+
+    const { data: serviceQueueData, refresh: refreshServiceQueueData } = useCachedGet(
+        serviceQueueUrl,
+        {
+            enabled: Boolean(restaurantId),
+            ttlMs: 3_000,
+            scope: `server-service-queue:${restaurantId}:${deliveredDateFilter?.range || "today"}:${deliveredDateFilter?.date || ""}:${deliveredDateFilter?.from || ""}:${deliveredDateFilter?.to || ""}`,
+        }
+    );
+
+    const { data: kitchenConfigData, refresh: refreshKitchenConfig } = useCachedGet(
+        restaurantId ? `/owner/${restaurantId}/kitchen/config` : "/owner/_/kitchen/config",
+        {
+            enabled: Boolean(restaurantId),
+            ttlMs: 30_000,
+            scope: `server-kitchen-config:${restaurantId}`,
+        }
+    );
+    const [printServingModeOverride, setPrintServingModeOverride] = useState(null);
+    const isPrintServingMode =
+        printServingModeOverride !== null
+            ? Boolean(printServingModeOverride)
+            : Boolean(kitchenConfigData?.printServingMode);
+
+    const [realtimeItemStatusOverrides, setRealtimeItemStatusOverrides] = useState({});
+    const [bulkDeliveringTableIds, setBulkDeliveringTableIds] = useState({});
+
     const [distributingItemIds, setDistributingItemIds] = useState({});
     const [realtimeAddedReadyItems, setRealtimeAddedReadyItems] = useState([]);
     const [realtimeRemovedItemIds, setRealtimeRemovedItemIds] = useState(new Set());
+    const [expandedTableId, setExpandedTableId] = useState(null);
 
     // Automatic Reconciliation: When canonical readyRunnerData refreshes from backend API,
     // reconcile realtimeAddedReadyItems and realtimeRemovedItemIds against database truth.
@@ -598,6 +771,7 @@ export default function Server() {
                 const seenOids = new Set();
                 const uniqueOrders = [];
                 for (const ord of t.activeOrders) {
+                    if (String(ord?.status || "").toUpperCase() === "CANCELLED") continue;
                     const oid = ord?.id ? Number(ord.id) : null;
                     if (oid) {
                         if (seenOids.has(oid)) continue;
@@ -615,6 +789,114 @@ export default function Server() {
             return t;
         });
     }, [tablesData, tableOverrides, canonicalTables]);
+
+    // Authoritative per-table active kitchen/order items (excludes delivered/cancelled, no duplicates)
+    const activeItemsByTable = useMemo(() => {
+        const map = new Map();
+        const queueItems = Array.isArray(serviceQueueData?.allItems) ? serviceQueueData.allItems : [];
+        const isTerminalItem = (st) => ["SERVED", "DELIVERED", "CANCELLED"].includes(String(st || "").toUpperCase());
+        const isTerminalOrder = (st) => ["DELIVERED", "COMPLETED", "CANCELLED"].includes(String(st || "").toUpperCase());
+
+        tables.forEach((t) => {
+            const tid = Number(t.id);
+            const tNo = String(t.tableNo || "").trim().toLowerCase();
+            const tableOrderIds = new Set(
+                (Array.isArray(t.activeOrders) ? t.activeOrders : []).map((o) => Number(o.id)).filter(Boolean)
+            );
+            const defaultServer = t.assignedWaiterName || t.activeSession?.waiterName || null;
+
+            const seenKotItemIds = new Set();
+            const coveredOrderItemIds = new Set();
+            const items = [];
+
+            for (const qItem of queueItems) {
+                const qTid = qItem.tableId ? Number(qItem.tableId) : null;
+                const qOrderId = qItem.orderId ? Number(qItem.orderId) : null;
+                const qTno = String(qItem.tableNo || "").trim().toLowerCase();
+
+                const matchesTable =
+                    (qTid && qTid === tid) ||
+                    (!qTid && qOrderId && tableOrderIds.has(qOrderId)) ||
+                    (!qTid && !qOrderId && tNo && qTno === tNo);
+
+                if (!matchesTable) continue;
+
+                // Track orderItemId even for terminal (SERVED/DELIVERED/CANCELLED) items
+                // so the order.items fallback does not re-add already-delivered items.
+                if (qItem.orderItemId) coveredOrderItemIds.add(Number(qItem.orderItemId));
+
+                const kotItemKey = Number(qItem.kotItemId || qItem.id);
+                if (kotItemKey && seenKotItemIds.has(kotItemKey)) continue;
+
+                const rawStatusUpper = String(
+                    (kotItemKey && realtimeItemStatusOverrides[kotItemKey]?.status) || qItem.status || ""
+                ).toUpperCase();
+                if (rawStatusUpper === "CANCELLED") continue;
+                if (isTerminalOrder(qItem.kot?.order?.status)) continue;
+                if (kotItemKey) seenKotItemIds.add(kotItemKey);
+
+                const isDelivered = rawStatusUpper === "SERVED" || rawStatusUpper === "DELIVERED";
+                const resolvedKitchenStatus = isDelivered
+                    ? "DELIVERED"
+                    : String((kotItemKey && realtimeItemStatusOverrides[kotItemKey]?.status) || qItem.kitchenStatus || qItem.status || "PENDING").toUpperCase();
+                const resolvedDeliveryStatus = isDelivered
+                    ? "DELIVERED"
+                    : resolvedKitchenStatus === "READY"
+                        ? "READY_TO_SERVE"
+                        : resolvedKitchenStatus === "OUT_FOR_SERVICE"
+                            ? "OUT_FOR_SERVICE"
+                            : (realtimeItemStatusOverrides[kotItemKey]?.deliveryStatus || qItem.deliveryStatus || "IN_KITCHEN");
+                items.push({
+                    key: `kot-${kotItemKey || items.length}`,
+                    id: kotItemKey || null,
+                    kotItemId: kotItemKey || null,
+                    kotId: qItem.kotId || null,
+                    orderId: qItem.orderId || null,
+                    tableNo: qItem.tableNo || t.tableNo || null,
+                    name: qItem.itemName || qItem.name || "Item",
+                    itemName: qItem.itemName || qItem.name || "Item",
+                    qty: Number(qItem.qty || qItem.quantity || 1),
+                    orderNo: qItem.orderNo || (qItem.orderId ? `#${qItem.orderId}` : "—"),
+                    kotNo: qItem.kotNo || (qItem.kotId ? `KOT-${qItem.kotId}` : "—"),
+                    prepStatus: resolvedKitchenStatus,
+                    printStatus: qItem.printStatus || (qItem.printed ? "PRINTED" : null),
+                    deliveryStatus: resolvedDeliveryStatus,
+                    isDelivered,
+                    assignedServer: qItem.waiterName || defaultServer,
+                    variantName: qItem.variantName || null,
+                    notes: qItem.notes || null,
+                });
+            }
+
+            if (Array.isArray(t.activeOrders)) {
+                for (const ord of t.activeOrders) {
+                    if (isTerminalOrder(ord.status)) continue;
+                    const ordItems = Array.isArray(ord.items) ? ord.items : [];
+                    for (const oi of ordItems) {
+                        if (oi.id && coveredOrderItemIds.has(Number(oi.id))) continue;
+                        if (isTerminalItem(oi.status)) continue;
+                        items.push({
+                            key: `oi-${oi.id || `${ord.id}-${items.length}`}`,
+                            itemName: oi.itemName || oi.name || "Item",
+                            qty: Number(oi.qty || oi.quantity || 1),
+                            orderNo: ord.orderNo || `#${ord.id}`,
+                            kotNo: "—",
+                            prepStatus: String(oi.status || ord.status || "PLACED").toUpperCase(),
+                            printStatus: null,
+                            deliveryStatus: "IN_KITCHEN",
+                            assignedServer: defaultServer,
+                            variantName: oi.variantName || null,
+                            notes: oi.notes || null,
+                        });
+                    }
+                }
+            }
+
+            map.set(tid, items);
+        });
+
+        return map;
+    }, [tables, serviceQueueData?.allItems, realtimeItemStatusOverrides]);
 
     const menuItems = useMemo(() => {
         if (!menuData) return [];
@@ -794,6 +1076,8 @@ export default function Server() {
             refreshLiveOrders,
             refreshReadyKots,
             refreshReadyRunnerData,
+            refreshServiceQueueData,
+            refreshKitchenConfig,
             fetchUnreadCount,
             handleViewAssignedTable,
             user,
@@ -805,6 +1089,7 @@ export default function Server() {
     useEffect(() => {
         if (!socket) return;
         const handleRealtimeUpdate = (data) => {
+            callbacksRef.current.refreshServiceQueueData?.({ force: true });
             const isReleaseEvent =
                 data &&
                 (data.status === "AVAILABLE" ||
@@ -823,6 +1108,7 @@ export default function Server() {
             callbacksRef.current.refreshLiveOrders?.({ force: true });
             callbacksRef.current.refreshReadyKots?.({ force: true });
             callbacksRef.current.refreshReadyRunnerData?.({ force: true });
+            callbacksRef.current.refreshServiceQueueData?.({ force: true });
 
             // Tenant isolation: Ignore events explicitly destined for a different restaurant
             if (restaurantId && data?.restaurantId && Number(data.restaurantId) !== Number(restaurantId)) {
@@ -902,6 +1188,11 @@ export default function Server() {
             if (isDeliveredEvent) {
                 if (data?.itemId) deliveredItemIds.add(Number(data.itemId));
                 if (data?.kotItemId) deliveredItemIds.add(Number(data.kotItemId));
+                if (Array.isArray(data?.deliveredItemIds)) {
+                    data.deliveredItemIds.forEach((id) => {
+                        if (id) deliveredItemIds.add(Number(id));
+                    });
+                }
                 if (data?.item && isGenuineFoodItem(data.item)) {
                     deliveredItemIds.add(Number(data.item.kotItemId || data.item.id));
                 }
@@ -935,6 +1226,32 @@ export default function Server() {
                     return next;
                 });
                 setRealtimeAddedReadyItems((prev) => prev.filter((it) => !deliveredItemIds.has(Number(it.kotItemId || it.id))));
+                setRealtimeItemStatusOverrides((prev) => {
+                    const next = { ...prev };
+                    deliveredItemIds.forEach((id) => {
+                        next[id] = { status: "SERVED", deliveryStatus: "DELIVERED" };
+                    });
+                    return next;
+                });
+            } else {
+                const targetItemId = Number(data?.itemId || data?.kotItemId || data?.item?.kotItemId || data?.item?.id || 0);
+                const nextItemSt = String(data?.status || data?.item?.status || "").toUpperCase();
+                if (targetItemId && nextItemSt) {
+                    setRealtimeItemStatusOverrides((prev) => ({
+                        ...prev,
+                        [targetItemId]: {
+                            status: nextItemSt,
+                            deliveryStatus:
+                                nextItemSt === "READY"
+                                    ? "READY_TO_SERVE"
+                                    : nextItemSt === "OUT_FOR_SERVICE"
+                                      ? "OUT_FOR_SERVICE"
+                                      : nextItemSt === "SERVED" || nextItemSt === "DELIVERED"
+                                        ? "DELIVERED"
+                                        : "IN_KITCHEN",
+                        },
+                    }));
+                }
             }
 
             if (data?.tableId) {
@@ -1092,22 +1409,45 @@ export default function Server() {
             callbacksRef.current.refreshLiveOrders?.({ force: true });
             callbacksRef.current.refreshReadyKots?.({ force: true });
             callbacksRef.current.refreshReadyRunnerData?.({ force: true });
+            callbacksRef.current.refreshServiceQueueData?.({ force: true });
+            callbacksRef.current.refreshServiceQueueData?.({ force: true });
+        };
+
+        const handleKitchenConfigUpdated = (cfg) => {
+            if (typeof cfg?.printServingMode === "boolean") {
+                setPrintServingModeOverride(cfg.printServingMode);
+            }
+            callbacksRef.current.refreshKitchenConfig?.({ force: true });
         };
 
         socket.on("connect", handleConnect);
+        socket.on("kitchen:config_updated", handleKitchenConfigUpdated);
         socket.on("table:updated", handleRealtimeUpdate);
+        socket.on("table.status.updated", handleRealtimeUpdate);
         socket.on("table:waiter_assigned", handleRealtimeUpdate);
         socket.on("table:session_updated", handleRealtimeUpdate);
         socket.on("reservation:updated", handleRealtimeUpdate);
         socket.on("waitlist:updated", handleRealtimeUpdate);
+        socket.on("kot:created", handleRealtimeUpdate);
+        socket.on("kot_created", handleRealtimeUpdate);
+        socket.on("kot:printed", handleRealtimeUpdate);
+        socket.on("kot:print_failed", handleRealtimeUpdate);
+        socket.on("kot:updated", handleRealtimeUpdate);
         socket.on("kot:status_updated", handleRealtimeUpdate);
         socket.on("kot:item_updated", handleRealtimeUpdate);
         socket.on("kitchen:item_ready", handleRealtimeUpdate);
+        socket.on("kitchen.item.ready", handleRealtimeUpdate);
+        socket.on("kitchen.item.preparing", handleRealtimeUpdate);
         socket.on("kitchen:item_served", handleRealtimeUpdate);
+        socket.on("server.item.picked_up", handleRealtimeUpdate);
+        socket.on("server.item.delivered", handleRealtimeUpdate);
         socket.on("food:delivered", handleRealtimeUpdate);
         socket.on("kitchen:item_status_updated", handleRealtimeUpdate);
         socket.on("order:updated", handleRealtimeUpdate);
+        socket.on("order:cancelled", handleRealtimeUpdate);
+        socket.on("kot:cancelled", handleRealtimeUpdate);
         socket.on("order:status_updated", handleRealtimeUpdate);
+        socket.on("order.status.updated", handleRealtimeUpdate);
         socket.on("order:created", handleRealtimeUpdate);
         socket.on("order_created", handleRealtimeUpdate);
         socket.on("payment:updated", handleRealtimeUpdate);
@@ -1116,19 +1456,33 @@ export default function Server() {
 
         return () => {
             socket.off("connect", handleConnect);
+            socket.off("kitchen:config_updated", handleKitchenConfigUpdated);
             socket.off("table:updated", handleRealtimeUpdate);
+            socket.off("table.status.updated", handleRealtimeUpdate);
             socket.off("table:waiter_assigned", handleRealtimeUpdate);
             socket.off("table:session_updated", handleRealtimeUpdate);
             socket.off("reservation:updated", handleRealtimeUpdate);
             socket.off("waitlist:updated", handleRealtimeUpdate);
+            socket.off("kot:created", handleRealtimeUpdate);
+            socket.off("kot_created", handleRealtimeUpdate);
+            socket.off("kot:printed", handleRealtimeUpdate);
+            socket.off("kot:print_failed", handleRealtimeUpdate);
+            socket.off("kot:updated", handleRealtimeUpdate);
             socket.off("kot:status_updated", handleRealtimeUpdate);
             socket.off("kot:item_updated", handleRealtimeUpdate);
             socket.off("kitchen:item_ready", handleRealtimeUpdate);
+            socket.off("kitchen.item.ready", handleRealtimeUpdate);
+            socket.off("kitchen.item.preparing", handleRealtimeUpdate);
             socket.off("kitchen:item_served", handleRealtimeUpdate);
+            socket.off("server.item.picked_up", handleRealtimeUpdate);
+            socket.off("server.item.delivered", handleRealtimeUpdate);
             socket.off("food:delivered", handleRealtimeUpdate);
             socket.off("kitchen:item_status_updated", handleRealtimeUpdate);
             socket.off("order:updated", handleRealtimeUpdate);
+            socket.off("order:cancelled", handleRealtimeUpdate);
+            socket.off("kot:cancelled", handleRealtimeUpdate);
             socket.off("order:status_updated", handleRealtimeUpdate);
+            socket.off("order.status.updated", handleRealtimeUpdate);
             socket.off("order:created", handleRealtimeUpdate);
             socket.off("order_created", handleRealtimeUpdate);
             socket.off("payment:updated", handleRealtimeUpdate);
@@ -1141,6 +1495,13 @@ export default function Server() {
     const handleSelectTableForOrder = useCallback(async (table) => {
         if (!table) return;
         if (table.isBlocked) {
+            if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
+                setRealtimeItemStatusOverrides((prev) => ({
+                    ...prev,
+                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
+                }));
+            }
+
             showToast({
                 title: "Table Blocked 🔒",
                 message: `Table ${table.tableNo} is BLOCKED (${table.blockReason || "Maintenance"}). Unblock table before placing orders.`,
@@ -1150,6 +1511,13 @@ export default function Server() {
         }
 
         if (table.cleaningStatus === "DIRTY" || table.status === "DIRTY") {
+            if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
+                setRealtimeItemStatusOverrides((prev) => ({
+                    ...prev,
+                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
+                }));
+            }
+
             showToast({
                 title: "Table Needs Cleaning 🧹",
                 message: `Table ${table.tableNo} is awaiting sanitation. Cleaner has been alerted. Please wait until table is cleaned.`,
@@ -1304,16 +1672,33 @@ export default function Server() {
                 }
             }
 
+            if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
+                setRealtimeItemStatusOverrides((prev) => ({
+                    ...prev,
+                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
+                }));
+            }
+
             showToast({
                 title: "Delivered 🍽️",
                 message: `${item.tableNo ? `Table ${item.tableNo}: ` : ""}${item.name || item.itemName || (item.kotNo ? `Ticket #${item.kotNo}` : "Item")} marked served!`,
                 variant: "success",
             });
             refreshReadyRunnerData?.({ force: true });
+            refreshServiceQueueData?.({ force: true });
             refreshReadyKots?.({ force: true });
             refreshLiveOrders?.({ force: true });
             refreshTables?.({ force: true });
         } catch (err) {
+            if (itemId) {
+                setRealtimeRemovedItemIds((prev) => {
+                    if (!prev.has(itemId)) return prev;
+                    const next = new Set(prev);
+                    next.delete(itemId);
+                    return next;
+                });
+            }
+
             showToast({
                 title: "Error",
                 message: err?.response?.data?.message || err?.message || "Failed to mark item served",
@@ -1326,12 +1711,107 @@ export default function Server() {
         }
     };
 
+    const handleBulkMarkAllDelivered = async (table, activeItemsToDeliver = []) => {
+        const tid = Number(table?.id || 0);
+        if (!tid || !Array.isArray(activeItemsToDeliver) || activeItemsToDeliver.length === 0) return;
+        if (bulkDeliveringTableIds[tid]) return;
+
+        const itemIds = activeItemsToDeliver.map((it) => Number(it.kotItemId || it.id)).filter(Boolean);
+        if (itemIds.length === 0) return;
+
+        setBulkDeliveringTableIds((prev) => ({ ...prev, [tid]: true }));
+        try {
+            const res = await api.put(`/api/v1/staff/tables/${tid}/deliver-all`, { itemIds });
+            const confirmedIds = Array.isArray(res?.data?.deliveredItemIds) && res.data.deliveredItemIds.length > 0
+                ? res.data.deliveredItemIds.map((id) => Number(id)).filter(Boolean)
+                : itemIds;
+
+            setRealtimeItemStatusOverrides((prev) => {
+                const next = { ...prev };
+                confirmedIds.forEach((id) => {
+                    next[id] = { status: "SERVED", deliveryStatus: "DELIVERED" };
+                });
+                return next;
+            });
+            setRealtimeRemovedItemIds((prev) => {
+                const next = new Set(prev);
+                confirmedIds.forEach((id) => next.add(id));
+                return next;
+            });
+            setRealtimeAddedReadyItems((prev) =>
+                prev.filter((existing) => !confirmedIds.includes(Number(existing.kotItemId || existing.id)))
+            );
+
+            const deliveredCount = Number(res?.data?.deliveredCount ?? confirmedIds.length);
+            showToast({
+                title: "Delivered 🍽️",
+                message: `Table ${table.tableNo}: ${deliveredCount} item${deliveredCount === 1 ? "" : "s"} marked delivered.`,
+                variant: "success",
+            });
+            refreshReadyRunnerData?.({ force: true });
+            refreshServiceQueueData?.({ force: true });
+            refreshReadyKots?.({ force: true });
+            refreshLiveOrders?.({ force: true });
+            refreshTables?.({ force: true });
+        } catch (err) {
+            showToast({
+                title: "Error",
+                message: err?.response?.data?.message || err?.message || "Failed to mark all items delivered",
+                variant: "error",
+            });
+        } finally {
+            setBulkDeliveringTableIds((prev) => ({ ...prev, [tid]: false }));
+        }
+    };
+
+    const handlePickUpItem = async (item) => {
+        if (!item) return;
+        const itemId = Number(item.kotItemId || item.id);
+        if (!itemId || distributingItemIds[itemId]) return;
+
+        setDistributingItemIds((prev) => ({ ...prev, [itemId]: true }));
+        try {
+            await api.put(`/api/v1/staff/food-runner-items/${itemId}/pickup`);
+            showToast({
+                title: "Out for Service",
+                message: `${item.tableNo ? `Table ${item.tableNo}: ` : ""}${item.itemName || item.name || "Item"} picked up for delivery.`,
+                variant: "info",
+            });
+            refreshServiceQueueData?.({ force: true });
+            refreshReadyRunnerData?.({ force: true });
+            refreshReadyKots?.({ force: true });
+            refreshLiveOrders?.({ force: true });
+        } catch (err) {
+            if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
+                setRealtimeItemStatusOverrides((prev) => ({
+                    ...prev,
+                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
+                }));
+            }
+
+            showToast({
+                title: "Pickup Failed",
+                message: err?.response?.data?.message || err?.message || "Failed to mark item out for service",
+                variant: "error",
+            });
+        } finally {
+            setDistributingItemIds((prev) => ({ ...prev, [itemId]: false }));
+        }
+    };
+
     const handleMarkServed = async (orderId, tableNo) => {
         try {
             await api.put(`/owner/${restaurantId}/orders/${orderId}/status`, {
                 status: "DELIVERED",
                 changedByName: user?.name || "Server",
             });
+            if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
+                setRealtimeItemStatusOverrides((prev) => ({
+                    ...prev,
+                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
+                }));
+            }
+
             showToast({
                 title: "Order Served 🍽️",
                 message: `Order for Table ${tableNo || ""} marked as served.`,
@@ -1341,6 +1821,13 @@ export default function Server() {
             refreshReadyKots();
             refreshTables();
         } catch (err) {
+            if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
+                setRealtimeItemStatusOverrides((prev) => ({
+                    ...prev,
+                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
+                }));
+            }
+
             showToast({
                 title: "Error",
                 message: err.response?.data?.message || err.message || "Failed to mark order served",
@@ -1349,10 +1836,74 @@ export default function Server() {
         }
     };
 
-    // Filter tables based on Section, Search query, and Shift time
+    const restaurantSections = useMemo(() => {
+        return sections.filter((s) => s !== "ALL");
+    }, [sections]);
+
+    const getTableAvailabilityInfo = useCallback((t) => {
+        if (!t) return { label: "Available", badgeClass: "bg-slate-100 text-slate-700 border-slate-300" };
+        const isBlocked = Boolean(t.isBlocked);
+        const isDirty = t.cleaningStatus === "DIRTY" || t.status === "DIRTY";
+        const hasActiveOrders = Array.isArray(t.activeOrders) && t.activeOrders.length > 0;
+        const hasActiveSession = Boolean(
+            (t.activeSession && !["CLOSED", "CANCELLED"].includes(String(t.activeSession.status).toUpperCase())) ||
+            (t.session && !["CLOSED", "CANCELLED"].includes(String(t.session.status).toUpperCase()))
+        );
+        const isOccupied = !isBlocked && !isDirty && (hasActiveOrders || hasActiveSession || (t.isOccupied === true && t.status !== "AVAILABLE"));
+        const isReserved = !isBlocked && !isOccupied && !isDirty && Boolean(t.activeReservation || t.isReserved || t.status === "RESERVED");
+
+        if (isBlocked) return { label: "Blocked", badgeClass: "bg-slate-100 text-slate-700 border-slate-300" };
+        if (isDirty) return { label: "Cleaning Needed", badgeClass: "bg-amber-50 text-amber-700 border-amber-300" };
+        if (isOccupied) return { label: "Occupied", badgeClass: "bg-sky-50 text-sky-700 border-sky-300" };
+        if (isReserved) return { label: "Reserved", badgeClass: "bg-purple-50 text-purple-700 border-purple-300" };
+        return { label: "Available", badgeClass: "bg-emerald-50 text-[#429B50] border-emerald-300" };
+    }, []);
+
+    const tablesForSelectedSection = useMemo(() => {
+        if (activeSectionFilter === "ALL") return tables;
+        return tables.filter((t) => String(t.section || "Location not configured").trim() === activeSectionFilter);
+    }, [tables, activeSectionFilter]);
+
+    const selectedFilterTableObj = useMemo(() => {
+        if (selectedTableFilter === "ALL") return null;
+        return tablesForSelectedSection.find((t) => String(t.id) === String(selectedTableFilter)) || null;
+    }, [tablesForSelectedSection, selectedTableFilter]);
+
+    // Persist section/table filter selections across refreshes
+    useEffect(() => {
+        if (!restaurantId) return;
+        try {
+            sessionStorage.setItem(`server_section_filter_${restaurantId}`, activeSectionFilter);
+            sessionStorage.setItem(`server_table_filter_${restaurantId}`, selectedTableFilter);
+        } catch {
+            // ignore storage errors
+        }
+    }, [restaurantId, activeSectionFilter, selectedTableFilter]);
+
+    const handleSectionFilterChange = (nextSection) => {
+        setActiveSectionFilter(nextSection);
+        if (selectedTableFilter !== "ALL") {
+            const belongsToNewSection =
+                nextSection === "ALL"
+                    ? tables.some((t) => String(t.id) === String(selectedTableFilter))
+                    : tables.some(
+                        (t) =>
+                            String(t.id) === String(selectedTableFilter) &&
+                            String(t.section || "Location not configured").trim() === nextSection
+                    );
+            if (!belongsToNewSection) {
+                setSelectedTableFilter("ALL");
+            }
+        }
+    };
+
+    // Filter tables based on Section, Selected Table, and Search query
     const filteredTables = useMemo(() => {
         return tables.filter((t) => {
             if (activeSectionFilter !== "ALL" && String(t.section || "Location not configured").trim() !== activeSectionFilter) {
+                return false;
+            }
+            if (selectedTableFilter !== "ALL" && String(t.id) !== String(selectedTableFilter)) {
                 return false;
             }
             if (searchQuery) {
@@ -1366,7 +1917,7 @@ export default function Server() {
             }
             return true;
         });
-    }, [tables, activeSectionFilter, searchQuery]);
+    }, [tables, activeSectionFilter, selectedTableFilter, searchQuery]);
 
     // Table Counts
     const statusCounts = useMemo(() => {
@@ -1420,12 +1971,152 @@ export default function Server() {
         return Object.values(cart).reduce((sum, item) => sum + item.price * item.qty, 0);
     }, [cart]);
 
+    const activePlacedOrders = useMemo(() => {
+        const list = Array.isArray(selectedTable?.activeOrders) ? selectedTable.activeOrders : [];
+        return list.filter((ord) => String(ord?.status || "").toUpperCase() !== "CANCELLED");
+    }, [selectedTable?.activeOrders]);
+
+    const placedOrdersSubtotal = useMemo(() => {
+        return activePlacedOrders.reduce((sum, ord) => {
+            const ordTotal = Number(ord?.total || 0);
+            if (ordTotal > 0) return sum + ordTotal;
+            const itemSum = Array.isArray(ord?.items)
+                ? ord.items.reduce((s, it) => s + Number(it?.total || Number(it?.price || 0) * Number(it?.qty || 1)), 0)
+                : 0;
+            return sum + itemSum;
+        }, 0);
+    }, [activePlacedOrders]);
+
+    const selectedTableKey = selectedTable?.id ? String(selectedTable.id) : String(selectedTable?.tableNo || "");
+    const tableCancelledOrders = useMemo(() => {
+        if (!selectedTableKey) return [];
+        return Array.isArray(sessionCancelledOrdersByTable[selectedTableKey])
+            ? sessionCancelledOrdersByTable[selectedTableKey]
+            : [];
+    }, [selectedTableKey, sessionCancelledOrdersByTable]);
+
+    const handleOpenCancelOrder = (order) => {
+        setCancelOrderTarget(order);
+        setCancelReasonPreset("Mistakenly placed");
+        setCancelCustomReason("");
+        setCancelError("");
+    };
+
+    const handleConfirmCancelOrder = async () => {
+        if (!cancelOrderTarget || !restaurantId || cancellingOrder) return;
+        const resolvedReason =
+            cancelReasonPreset === "Other"
+                ? String(cancelCustomReason || "").trim()
+                : String(cancelReasonPreset || "Mistakenly placed").trim();
+
+        if (!resolvedReason) {
+            showToast({
+                title: "Reason Required",
+                message: "Please enter a cancellation reason.",
+                variant: "warning",
+            });
+            return;
+        }
+
+        setCancellingOrder(true);
+        setCancelError("");
+        try {
+            const headers = token ? { Authorization: `Bearer ${token}` } : {};
+            const res = await axios.post(
+                `${API}/owner/${restaurantId}/orders/${cancelOrderTarget.id}/cancel`,
+                {
+                    reason: resolvedReason,
+                    changedByName: user?.name || user?.userName || undefined,
+                },
+                { headers, withCredentials: true }
+            );
+
+            const cancelledOrder = res.data?.order || {
+                ...cancelOrderTarget,
+                status: "CANCELLED",
+                cancellationReason: resolvedReason,
+                cancelledAt: new Date().toISOString(),
+                cancelledByName: user?.name || user?.userName || "Server",
+            };
+
+            const cancelledId = Number(cancelOrderTarget.id);
+
+            // Immediately update selectedTable and tableOverrides without cancelling the table session
+            setSelectedTable((prev) => {
+                if (!prev) return prev;
+                const remaining = (Array.isArray(prev.activeOrders) ? prev.activeOrders : []).filter(
+                    (o) => Number(o.id) !== cancelledId && String(o.status || "").toUpperCase() !== "CANCELLED"
+                );
+                return {
+                    ...prev,
+                    activeOrders: remaining,
+                    activeOrderCount: remaining.length,
+                };
+            });
+
+            if (selectedTableKey) {
+                setSessionCancelledOrdersByTable((prev) => {
+                    const existing = Array.isArray(prev[selectedTableKey]) ? prev[selectedTableKey] : [];
+                    if (existing.some((o) => Number(o.id) === cancelledId)) return prev;
+                    return {
+                        ...prev,
+                        [selectedTableKey]: [cancelledOrder, ...existing],
+                    };
+                });
+            }
+
+            if (selectedTable?.id) {
+                setTableOverrides((prev) => {
+                    const current = prev[selectedTable.id] || {};
+                    const baseOrders = Array.isArray(current.activeOrders)
+                        ? current.activeOrders
+                        : Array.isArray(selectedTable.activeOrders)
+                            ? selectedTable.activeOrders
+                            : [];
+                    const remaining = baseOrders.filter(
+                        (o) => Number(o.id) !== cancelledId && String(o.status || "").toUpperCase() !== "CANCELLED"
+                    );
+                    return {
+                        ...prev,
+                        [selectedTable.id]: {
+                            ...current,
+                            activeOrders: remaining,
+                            activeOrderCount: remaining.length,
+                        },
+                    };
+                });
+            }
+
+            showToast({
+                title: res.data?.alreadyCancelled ? "Order Already Cancelled" : "Order Cancelled",
+                message: `Order #${cancelOrderTarget.orderNo || cancelOrderTarget.id} was cancelled (${resolvedReason}).`,
+                variant: "success",
+            });
+            setCancelOrderTarget(null);
+            setCancelError("");
+            combinedRefreshTables?.({ force: true });
+        } catch (err) {
+            const msg = err?.response?.data?.message || err?.message || "Failed to cancel order.";
+            setCancelError(msg);
+            showToast({ title: "Cancellation Failed", message: msg, variant: "error" });
+        } finally {
+            setCancellingOrder(false);
+        }
+    };
+
     const handleSendKOT = async () => {
         if (!selectedTable) return;
         if (placingOrderRef.current || placingOrder) return;
 
         const itemsList = Object.values(cart);
         if (itemsList.length === 0) {
+            if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
+                setRealtimeItemStatusOverrides((prev) => ({
+                    ...prev,
+                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
+                }));
+            }
+
             showToast({ title: "Cart Empty", message: "Add menu items to place order.", variant: "warning" });
             return;
         }
@@ -1459,12 +2150,19 @@ export default function Server() {
 
             const res = token
                 ? await axios.post(`${API}/owner/${restaurantId}/orders`, payload, {
-                      headers: { Authorization: `Bearer ${token}` },
-                      withCredentials: true,
-                  })
+                    headers: { Authorization: `Bearer ${token}` },
+                    withCredentials: true,
+                })
                 : await axios.post(`${API}/owner/${restaurantId}/orders`, payload);
             if (res.data?.success) {
-                showToast({
+                if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
+                setRealtimeItemStatusOverrides((prev) => ({
+                    ...prev,
+                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
+                }));
+            }
+
+            showToast({
                     title: "KOT Sent to Kitchen! 🍳",
                     message: `Order for Table ${selectedTable.tableNo} placed successfully.`,
                     variant: "success",
@@ -1476,6 +2174,13 @@ export default function Server() {
                 combinedRefreshTables?.({ force: true });
             }
         } catch (err) {
+            if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
+                setRealtimeItemStatusOverrides((prev) => ({
+                    ...prev,
+                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
+                }));
+            }
+
             showToast({ title: "Order Error", message: err.message || "Failed to send KOT.", variant: "error" });
         } finally {
             placingOrderRef.current = false;
@@ -1497,7 +2202,14 @@ export default function Server() {
             });
 
             if (res.data?.success) {
-                showToast({
+                if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
+                setRealtimeItemStatusOverrides((prev) => ({
+                    ...prev,
+                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
+                }));
+            }
+
+            showToast({
                     title: "Table Freed 🎉",
                     message: `Table ${target.tableNo} is now free and available.`,
                     variant: "success",
@@ -1517,6 +2229,13 @@ export default function Server() {
                     return;
                 }
             }
+            if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
+                setRealtimeItemStatusOverrides((prev) => ({
+                    ...prev,
+                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
+                }));
+            }
+
             showToast({
                 title: "Error",
                 message: data?.message || err.message || "Failed to free table.",
@@ -1526,100 +2245,140 @@ export default function Server() {
     };
 
     return (
-        <div className="min-h-screen bg-[color:var(--app-bg,#f8fafc)] text-[color:var(--app-text,#0f172a)] font-sans flex flex-col">
+        <div className="min-h-screen w-full overflow-x-hidden bg-white text-[#1F2937] font-sans flex flex-col">
             {/* Top Navigation & Status Bar */}
             <header className="sticky top-0 z-30 border-b border-[color:var(--app-border)]/50 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-2.5 sm:px-4 h-14 sm:h-[60px] max-h-[64px] shadow-xs flex items-center justify-between gap-1.5 sm:gap-2.5 overflow-x-auto lg:overflow-visible scrollbar-none">
-                {/* Brand & Branch Info — Owner Panel Branding */}
+                {/* Brand & Branch Info + Primary Nav Icons */}
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
                     <Link
                         to="/server"
                         className="flex items-center gap-1.5 shrink-0 group focus:outline-none"
-                        title="Tiffzy Server Station"
+                        title="Tiffzy"
                     >
                         <BrandLogo className="theme-brand-logo h-6 w-6 sm:h-7 sm:w-7 shrink-0" title="Tiffzy logo" />
                         <span className="theme-brand-text text-base sm:text-lg font-bold tracking-tight group-hover:opacity-90 transition-opacity">
                             Tiffzy
                         </span>
                     </Link>
-                    <div className="min-w-0 flex items-center gap-1 sm:gap-1.5">
-                        <span className="text-xs font-extrabold text-[color:var(--app-muted)] hidden min-[360px]:inline">•</span>
-                        <h1 className="text-xs sm:text-sm font-extrabold tracking-tight text-[color:var(--app-text)] truncate max-w-[80px] min-[360px]:max-w-[110px] sm:max-w-[160px] lg:max-w-[200px]">
+                    <div className="min-w-0 flex items-center gap-1.5 sm:gap-2">
+                        <h1 className="text-xs sm:text-sm font-extrabold tracking-tight text-[color:var(--app-text)] truncate max-w-[75px] min-[375px]:max-w-[100px] sm:max-w-[160px] lg:max-w-[200px]">
                             {restaurantName}
                         </h1>
-                        <span className="rounded-full bg-orange-500/15 text-orange-600 dark:text-orange-400 px-1.5 py-0.5 text-[9px] sm:text-[10px] font-bold border border-orange-500/30 whitespace-nowrap shrink-0">
-                            Server Station
-                        </span>
-                    </div>
-                </div>
+                        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                            {/* Floor Plan / Active Service Button */}
+                            <button
+                                type="button"
+                                data-testid="server-active-service-nav-btn"
+                                onClick={() => {
+                                    setViewMode("FLOOR_PLAN");
+                                    navigate("/server");
+                                }}
+                                className={`flex items-center justify-center rounded-lg sm:rounded-xl border w-8 h-8 min-w-[34px] min-h-[34px] sm:min-w-[38px] sm:min-h-[38px] transition cursor-pointer shrink-0 shadow-xs ${viewMode === "FLOOR_PLAN" || viewMode === "ORDERING"
+                                        ? "border-orange-500 bg-orange-500 text-white shadow-xs shadow-orange-500/20"
+                                        : "border-[color:var(--app-border)]/40 bg-white/60 dark:bg-slate-900/60 theme-muted hover:text-[color:var(--app-text)]"
+                                    }`}
+                                title="Active Service"
+                                aria-label="Active Service"
+                            >
+                                <ConciergeBell className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
+                                <span className="sr-only">Active Service</span>
+                            </button>
 
-                {/* Meal Shift Selector (Desktop >= 1024px) */}
-                <div className="hidden lg:flex items-center gap-0.5 bg-black/5 dark:bg-white/5 p-0.5 sm:p-1 rounded-xl border border-[color:var(--app-border)]/40 shrink-0">
-                    {[
-                        { id: "BREAKFAST", label: "🍳 Breakfast", time: `${shiftConfig.breakfast.start}-${shiftConfig.breakfast.end}` },
-                        { id: "LUNCH", label: "🍱 Lunch", time: `${shiftConfig.lunch.start}-${shiftConfig.lunch.end}` },
-                        { id: "DINNER", label: "🕯️ Dinner", time: `${shiftConfig.dinner.start}-${shiftConfig.dinner.end}` },
-                    ].map((shift) => (
-                        <button
-                            key={shift.id}
-                            type="button"
-                            onClick={() => setActiveShift(shift.id)}
-                            className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] sm:text-xs font-bold transition whitespace-nowrap h-7 sm:h-8 ${
-                                activeShift === shift.id
-                                    ? "bg-orange-500 text-white shadow-xs"
-                                    : "theme-muted hover:text-[color:var(--app-text)]"
-                            }`}
-                        >
-                            <span>{shift.label}</span>
-                            <span className={`text-[8.5px] sm:text-[9.5px] font-normal hidden xl:inline ${activeShift === shift.id ? "text-white/85" : "opacity-70"}`}>
-                                {shift.time}
-                            </span>
-                        </button>
-                    ))}
-                    <button
-                        type="button"
-                        onClick={() => setIsShiftConfigOpen(true)}
-                        className="p-1 text-slate-400 hover:text-orange-500 rounded-lg transition shrink-0"
-                        title="Configure Shift Timings"
-                        aria-label="Configure Shift Timings"
-                    >
-                        <Settings2 className="h-3.5 w-3.5" />
-                    </button>
+                            {/* History Button */}
+                            <button
+                                type="button"
+                                data-testid="server-history-nav-btn"
+                                onClick={() => {
+                                    if (viewMode === "HISTORY") {
+                                        setViewMode("FLOOR_PLAN");
+                                        navigate("/server");
+                                    } else {
+                                        setViewMode("HISTORY");
+                                        navigate("/server/history");
+                                    }
+                                }}
+                                className={`relative flex items-center justify-center rounded-lg sm:rounded-xl border w-8 h-8 min-w-[34px] min-h-[34px] sm:min-w-[38px] sm:min-h-[38px] transition cursor-pointer shrink-0 shadow-xs ${viewMode === "HISTORY"
+                                        ? "border-orange-500 bg-orange-500 text-white shadow-xs shadow-orange-500/20"
+                                        : "border-[color:var(--app-border)]/40 bg-white/60 dark:bg-slate-900/60 theme-muted hover:text-[color:var(--app-text)]"
+                                    }`}
+                                title="History"
+                                aria-label="History"
+                            >
+                                <HistoryIcon className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
+                            </button>
+                        </div>
+                    </div>
                 </div>
 
                 {/* Action Buttons */}
                 <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-                    {/* Ready to Distribute Trigger Button */}
+                    {/* Collapsible Meal Period Selector Trigger */}
                     <button
+                        ref={mealPeriodTriggerRef}
+                        type="button"
+                        data-testid="meal-period-selector-trigger"
+                        aria-label="Meal Period Selector"
+                        aria-expanded={isMealPeriodOpen}
+                        aria-controls="meal-period-selector-popover"
+                        title="Meal Period"
+                        onClick={() => setIsMealPeriodOpen((prev) => !prev)}
+                        className={`flex items-center justify-center rounded-lg sm:rounded-xl border w-8 h-8 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] transition cursor-pointer shrink-0 shadow-xs ${
+                            isMealPeriodOpen
+                                ? "border-orange-500 bg-orange-500 text-white shadow-xs shadow-orange-500/20"
+                                : "border-[color:var(--app-border)]/40 bg-white/60 dark:bg-slate-900/60 theme-muted hover:text-orange-600 hover:border-orange-300"
+                        }`}
+                    >
+                        <SlidersHorizontal className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
+                    </button>
+                    {/* Ready to Distribute / Kitchen Ready Floating Queue Trigger */}
+                    {(() => {
+                        const activeKitchenItemsCount = (serviceQueueData?.allItems || []).filter(
+                            (it) => !["SERVED", "DELIVERED", "CANCELLED"].includes(String(it?.status || "").toUpperCase())
+                        ).length;
+                        const badgeCount = readyItemsToDistribute.length > 0 ? readyItemsToDistribute.length : activeKitchenItemsCount;
+                        return (
+                    <button
+                        ref={serviceQueueTriggerRef}
                         type="button"
                         data-testid="server-ready-distribute-nav-btn"
+                        aria-expanded={isServiceQueueOpen}
+                        aria-controls="kitchen-service-queue-popover"
                         onClick={() => {
-                            const el = document.getElementById("ready-distribution-section");
-                            if (el) {
-                                el.scrollIntoView({ behavior: "smooth" });
-                            } else {
-                                showToast({
-                                    title: "Kitchen Pass",
-                                    message: readyItemsToDistribute.length > 0 ? `${readyItemsToDistribute.length} item(s) ready to distribute` : "No items waiting at the pass right now.",
-                                    variant: "info",
-                                });
+                            if (!isServiceQueueOpen) {
+                                setServiceQueueTab("READY");
                             }
+                            setIsServiceQueueOpen((prev) => !prev);
                         }}
                         className={`relative flex items-center justify-center gap-1 sm:gap-1.5 rounded-lg sm:rounded-xl border px-2 sm:px-2.5 min-h-[36px] sm:min-h-[40px] text-[11px] sm:text-xs font-extrabold transition cursor-pointer whitespace-nowrap shadow-xs ${
-                            readyItemsToDistribute.length > 0
-                                ? "border-emerald-500 bg-emerald-500 text-white shadow-emerald-500/25 animate-pulse"
-                                : "border-[color:var(--app-border)]/40 bg-white/60 dark:bg-slate-900/60 theme-muted hover:text-[color:var(--app-text)]"
+                            isServiceQueueOpen
+                                ? "border-orange-500 bg-orange-500 text-white"
+                                : readyItemsToDistribute.length > 0
+                                    ? "border-emerald-500 bg-emerald-500 text-white shadow-emerald-500/25 animate-pulse"
+                                    : activeKitchenItemsCount > 0
+                                        ? "border-amber-400 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                                        : "border-[color:var(--app-border)]/40 bg-white/60 dark:bg-slate-900/60 theme-muted hover:text-[color:var(--app-text)]"
                         }`}
-                        title="Ready to Distribute"
+                        title={readyItemsToDistribute.length > 0 ? "Ready to Distribute" : activeKitchenItemsCount > 0 ? `${activeKitchenItemsCount} Active Kitchen Item(s)` : "Kitchen Service Queue"}
                         aria-label="Ready to Distribute"
                     >
-                        <PackageCheck className={`h-4 w-4 sm:h-4.5 sm:w-4.5 ${readyItemsToDistribute.length > 0 ? "animate-bounce" : ""}`} />
+                        <PackageCheck className={`h-4 w-4 sm:h-4.5 sm:w-4.5 ${readyItemsToDistribute.length > 0 && !isServiceQueueOpen ? "animate-bounce" : ""}`} />
                         <span className="sr-only">Ready to Distribute</span>
-                        <span className={`rounded-full px-1.5 py-0.2 text-[9px] sm:text-[10px] font-black ${
-                            readyItemsToDistribute.length > 0 ? "bg-white text-emerald-700" : "bg-black/10 dark:bg-white/10"
+                        <span
+                            data-testid="server-kitchen-queue-badge"
+                            className={`rounded-full px-1.5 py-0.2 text-[9px] sm:text-[10px] font-black ${
+                            isServiceQueueOpen
+                                ? "bg-white text-orange-600"
+                                : readyItemsToDistribute.length > 0
+                                    ? "bg-white text-emerald-700"
+                                    : activeKitchenItemsCount > 0
+                                        ? "bg-amber-500 text-white"
+                                        : "bg-black/10 dark:bg-white/10"
                         }`}>
-                            {readyItemsToDistribute.length}
+                            {badgeCount}
                         </span>
                     </button>
+                        );
+                    })()}
 
                     {/* Waitlist Drawer Trigger */}
                     <button
@@ -1655,50 +2414,6 @@ export default function Server() {
                         <span className="sr-only">New Reservation</span>
                     </button>
 
-                    {/* Active Service Tab/Button */}
-                    <button
-                        type="button"
-                        data-testid="server-active-service-nav-btn"
-                        onClick={() => {
-                            setViewMode("FLOOR_PLAN");
-                            navigate("/server");
-                        }}
-                        className={`hidden min-[480px]:flex items-center justify-center rounded-lg sm:rounded-xl border w-8 h-8 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] transition cursor-pointer shrink-0 shadow-xs ${
-                            viewMode === "FLOOR_PLAN" || viewMode === "ORDERING"
-                                ? "border-orange-500 bg-orange-500 text-white shadow-xs shadow-orange-500/20"
-                                : "border-[color:var(--app-border)]/40 bg-white/60 dark:bg-slate-900/60 theme-muted hover:text-[color:var(--app-text)]"
-                        }`}
-                        title="Active Service"
-                        aria-label="Active Service"
-                    >
-                        <ConciergeBell className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
-                        <span className="sr-only">Active Service</span>
-                    </button>
-
-                    {/* History Button */}
-                    <button
-                        type="button"
-                        data-testid="server-history-nav-btn"
-                        onClick={() => {
-                            if (viewMode === "HISTORY") {
-                                setViewMode("FLOOR_PLAN");
-                                navigate("/server");
-                            } else {
-                                setViewMode("HISTORY");
-                                navigate("/server/history");
-                            }
-                        }}
-                        className={`hidden min-[480px]:flex relative items-center justify-center rounded-lg sm:rounded-xl border w-8 h-8 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] transition cursor-pointer shrink-0 shadow-xs ${
-                            viewMode === "HISTORY"
-                                ? "border-orange-500 bg-orange-500 text-white shadow-xs shadow-orange-500/20"
-                                : "border-[color:var(--app-border)]/40 bg-white/60 dark:bg-slate-900/60 theme-muted hover:text-[color:var(--app-text)]"
-                        }`}
-                        title="History"
-                        aria-label="History"
-                    >
-                        <HistoryIcon className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
-                    </button>
-
                     {/* Notifications Button */}
                     <button
                         type="button"
@@ -1712,11 +2427,10 @@ export default function Server() {
                                 navigate("/server/notifications");
                             }
                         }}
-                        className={`relative flex items-center justify-center rounded-lg sm:rounded-xl border w-8 h-8 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] transition cursor-pointer shrink-0 shadow-xs ${
-                            viewMode === "NOTIFICATIONS"
+                        className={`relative flex items-center justify-center rounded-lg sm:rounded-xl border w-8 h-8 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] transition cursor-pointer shrink-0 shadow-xs ${viewMode === "NOTIFICATIONS"
                                 ? "border-orange-500 bg-orange-500 text-white shadow-xs shadow-orange-500/20"
                                 : "border-[color:var(--app-border)]/40 bg-white/60 dark:bg-slate-900/60 theme-muted hover:text-[color:var(--app-text)]"
-                        }`}
+                            }`}
                         title="Notifications"
                         aria-label="Notifications"
                     >
@@ -1740,30 +2454,6 @@ export default function Server() {
                             </span>
                         </div>
 
-                        {/* Settings Button */}
-                        <button
-                            type="button"
-                            data-testid="server-settings-btn"
-                            onClick={() => {
-                                if (viewMode === "PROFILE" && location.pathname.endsWith("/settings")) {
-                                    setViewMode("FLOOR_PLAN");
-                                    navigate("/server");
-                                } else {
-                                    setViewMode("PROFILE");
-                                    navigate("/server/settings");
-                                }
-                            }}
-                            className={`flex items-center justify-center rounded-lg sm:rounded-xl border w-8 h-8 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] transition cursor-pointer shrink-0 shadow-xs ${
-                                viewMode === "PROFILE" && location.pathname.endsWith("/settings")
-                                    ? "border-orange-500 bg-orange-500 text-white shadow-xs shadow-orange-500/20"
-                                    : "border-[color:var(--app-border)]/40 bg-white/60 dark:bg-slate-900/60 theme-muted hover:text-[color:var(--app-text)]"
-                            }`}
-                            title="Settings"
-                            aria-label="Settings"
-                        >
-                            <Settings2 className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
-                        </button>
-
                         {/* Profile Button */}
                         <button
                             type="button"
@@ -1777,11 +2467,10 @@ export default function Server() {
                                     navigate("/server/profile");
                                 }
                             }}
-                            className={`flex items-center justify-center rounded-lg sm:rounded-xl border w-8 h-8 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] transition cursor-pointer shrink-0 shadow-xs ${
-                                viewMode === "PROFILE" && !location.pathname.endsWith("/settings")
+                            className={`flex items-center justify-center rounded-lg sm:rounded-xl border w-8 h-8 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] transition cursor-pointer shrink-0 shadow-xs ${viewMode === "PROFILE" && !location.pathname.endsWith("/settings")
                                     ? "border-orange-500 bg-orange-500 text-white shadow-xs shadow-orange-500/20"
                                     : "border-[color:var(--app-border)]/40 bg-white/60 dark:bg-slate-900/60 theme-muted hover:text-[color:var(--app-text)]"
-                            }`}
+                                }`}
                             title="Profile"
                             aria-label="Server Profile"
                         >
@@ -1791,82 +2480,106 @@ export default function Server() {
                 </div>
             </header>
 
-            {/* Mobile / Tablet Sub Navigation Bar (< 1024px) */}
-            <div className="lg:hidden sticky top-14 z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-[color:var(--app-border)]/50 px-2.5 py-1.5 overflow-x-auto scrollbar-none shadow-xs">
-                <div className="flex items-center justify-between gap-2 min-w-max">
-                    {/* Shift Selector */}
-                    <div className="flex items-center gap-1 bg-black/5 dark:bg-white/5 p-1 rounded-xl border border-[color:var(--app-border)]/40 shrink-0">
-                        {[
-                            { id: "BREAKFAST", label: "🍳 Breakfast" },
-                            { id: "LUNCH", label: "🍱 Lunch" },
-                            { id: "DINNER", label: "🕯️ Dinner" },
-                        ].map((shift) => (
+            {/* Collapsible Meal Period Floating Popover / Mobile Bottom Sheet */}
+            {isMealPeriodOpen && (
+                <div
+                    ref={mealPeriodPanelRef}
+                    id="meal-period-selector-popover"
+                    data-testid="meal-period-selector-popover"
+                    role="dialog"
+                    aria-label="Select Meal Period"
+                    className="fixed inset-x-0 bottom-0 sm:inset-x-auto sm:bottom-auto sm:top-16 sm:right-4 z-50 w-full sm:w-[360px] bg-white text-[#1F2937] rounded-t-2xl sm:rounded-xl border border-slate-200 shadow-xl p-3 sm:p-3.5 pb-[env(safe-area-inset-bottom)] sm:pb-3.5 space-y-2.5 animate-in fade-in duration-150"
+                >
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
+                        <div className="flex items-center gap-2">
+                            <SlidersHorizontal className="h-4 w-4 text-orange-500" />
+                            <span className="text-xs font-black uppercase tracking-wider text-[#1F2937]">
+                                Meal Period
+                            </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
                             <button
-                                key={shift.id}
                                 type="button"
-                                onClick={() => setActiveShift(shift.id)}
-                                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition whitespace-nowrap min-h-[36px] ${
-                                    activeShift === shift.id
-                                        ? "bg-orange-500 text-white shadow-xs"
-                                        : "theme-muted hover:text-[color:var(--app-text)]"
-                                }`}
+                                onClick={() => {
+                                    setIsMealPeriodOpen(false);
+                                    setIsShiftConfigOpen(true);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-[#1F2937] hover:bg-slate-50 transition cursor-pointer"
+                                title="Configure Shift Timings"
+                                aria-label="Configure Shift Timings"
                             >
-                                <span>{shift.label}</span>
+                                <Settings2 className="h-3 w-3 text-orange-500" />
+                                <span>Timings</span>
                             </button>
-                        ))}
-                        <button
-                            type="button"
-                            onClick={() => setIsShiftConfigOpen(true)}
-                            className="p-1.5 text-slate-400 hover:text-orange-500 rounded-lg transition shrink-0 min-h-[36px] min-w-[36px] flex items-center justify-center"
-                            title="Configure Shift Timings"
-                            aria-label="Configure Shift Timings"
-                        >
-                            <Settings2 className="h-3.5 w-3.5" />
-                        </button>
+                            <button
+                                type="button"
+                                data-testid="close-meal-period-btn"
+                                onClick={() => setIsMealPeriodOpen(false)}
+                                aria-label="Close Meal Period selector"
+                                className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1 text-[#6B7280] hover:text-[#1F2937] hover:bg-slate-50 transition cursor-pointer"
+                            >
+                                <X className="h-3.5 w-3.5" />
+                            </button>
+                        </div>
                     </div>
 
-                    {/* Quick navigation mode buttons on mobile */}
-                    <div className="flex items-center gap-1 shrink-0">
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setViewMode("FLOOR_PLAN");
-                                navigate("/server");
-                            }}
-                            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition min-h-[36px] ${
-                                viewMode === "FLOOR_PLAN" || viewMode === "ORDERING"
-                                    ? "bg-orange-500 text-white shadow-xs"
-                                    : "bg-black/5 dark:bg-white/5 theme-muted"
-                            }`}
-                        >
-                            <ConciergeBell className="w-3.5 h-3.5" />
-                            <span>Floor Plan</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                if (viewMode === "HISTORY") {
-                                    setViewMode("FLOOR_PLAN");
-                                    navigate("/server");
-                                } else {
-                                    setViewMode("HISTORY");
-                                    navigate("/server/history");
-                                }
-                            }}
-                            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition min-h-[36px] ${
-                                viewMode === "HISTORY"
-                                    ? "bg-orange-500 text-white shadow-xs"
-                                    : "bg-black/5 dark:bg-white/5 theme-muted"
-                            }`}
-                        >
-                            <HistoryIcon className="w-3.5 h-3.5" />
-                            <span>History</span>
-                        </button>
+                    <div className="grid grid-cols-1 gap-1.5">
+                        {[
+                            { id: "BREAKFAST", label: "🍳 Breakfast", time: `${shiftConfig.breakfast.start}–${shiftConfig.breakfast.end}` },
+                            { id: "LUNCH", label: "🍱 Lunch", time: `${shiftConfig.lunch.start}–${shiftConfig.lunch.end}` },
+                            { id: "DINNER", label: "🕯️ Dinner", time: `${shiftConfig.dinner.start}–${shiftConfig.dinner.end}` },
+                        ].map((shift) => {
+                            const isSelected = activeShift === shift.id;
+                            return (
+                                <button
+                                    key={shift.id}
+                                    type="button"
+                                    data-testid={`meal-period-option-${shift.id.toLowerCase()}`}
+                                    aria-pressed={isSelected}
+                                    onClick={() => setActiveShift(shift.id)}
+                                    className={`flex items-center justify-between rounded-lg px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                                        isSelected
+                                            ? "bg-orange-500 text-white"
+                                            : "bg-slate-50 hover:bg-slate-100 text-[#1F2937] border border-slate-200"
+                                    }`}
+                                >
+                                    <span>{shift.label}</span>
+                                    <span className={`text-[11px] font-medium ${isSelected ? "text-white/90" : "text-[#6B7280]"}`}>
+                                        {shift.time}
+                                    </span>
+                                </button>
+                            );
+                        })}
                     </div>
                 </div>
-            </div>
+            )}
 
             {/* Main Content Body */}
+            {isServiceQueueOpen && (
+                <div
+                    ref={serviceQueuePanelRef}
+                    className="fixed inset-x-0 bottom-0 sm:inset-x-auto sm:bottom-auto sm:top-16 sm:right-4 z-50 w-full sm:w-[540px] md:w-[640px] pb-[env(safe-area-inset-bottom)] sm:pb-0"
+                >
+                    <KitchenServiceQueue
+                        floating
+                        activeTab={serviceQueueTab}
+                        onTabChange={setServiceQueueTab}
+                        deliveredDateFilter={deliveredDateFilter}
+                        onDeliveredDateFilterChange={setDeliveredDateFilter}
+                        onClose={() => setIsServiceQueueOpen(false)}
+                        serviceQueueData={serviceQueueData}
+                        readyItemsFallback={readyItemsToDistribute}
+                        distributingItemIds={distributingItemIds}
+                        onPickUpItem={handlePickUpItem}
+                        onMarkServed={handleMarkItemServed}
+                        onViewHistory={() => {
+                            setIsServiceQueueOpen(false);
+                            setViewMode("HISTORY");
+                            navigate("/server/history");
+                        }}
+                    />
+                </div>
+            )}
             {viewMode === "PROFILE" ? (
                 <div className="flex-1 p-3 sm:p-4 max-w-7xl mx-auto w-full min-w-0">
                     <ServerProfileView
@@ -1904,171 +2617,299 @@ export default function Server() {
                     />
                 </div>
             ) : viewMode === "FLOOR_PLAN" ? (
-                <div className="flex-1 p-3 sm:p-4 space-y-3 sm:space-y-4 max-w-7xl mx-auto w-full min-w-0">
-                    {/* Ready to Distribute Notification Banner & Grid */}
+                <div className="flex-1 bg-white text-[#1F2937] px-3 sm:px-5 py-2.5 sm:py-3.5 space-y-3 max-w-7xl mx-auto w-full min-w-0">
                     {readyItemsToDistribute.length > 0 && (
                         <div
                             id="ready-distribution-section"
-                            className="rounded-2xl border-2 border-emerald-500/40 bg-gradient-to-r from-emerald-500/10 via-emerald-500/5 to-teal-500/10 p-3.5 sm:p-4 text-xs shadow-md animate-in fade-in duration-300"
+                            className="pb-3 border-b border-emerald-200 text-xs space-y-2"
                         >
-                            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-emerald-500/20">
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-emerald-200/80">
                                 <div className="flex items-center gap-2">
-                                    <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-emerald-500 text-white shadow-sm">
-                                        <Bell className="h-4 w-4 animate-bounce" />
-                                    </span>
+                                    <Bell className="h-4 w-4 text-[#429B50] shrink-0" />
                                     <div>
-                                        <h3 className="font-black text-emerald-800 dark:text-emerald-300 text-sm sm:text-base flex items-center gap-2">
+                                        <h3 className="font-black text-[#1F2937] text-sm flex items-center gap-2">
                                             <span>Ready for Distribution at Kitchen Pass</span>
-                                            <span className="rounded-full bg-emerald-500 text-white px-2 py-0.5 text-[10px] font-extrabold">
+                                            <span className="rounded-full bg-emerald-50 text-[#429B50] border border-emerald-200 px-2 py-0.5 text-[10px] font-extrabold">
                                                 {readyItemsToDistribute.length} Ready Item(s)
                                             </span>
                                         </h3>
-                                        <p className="text-[11px] text-emerald-700/80 dark:text-emerald-400 font-medium">
+                                        <p className="text-[11px] text-[#6B7280]">
                                             Food & drinks ready to pick up and serve to guest tables
                                         </p>
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-2">
-                                    <span className="text-[10px] font-mono font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/60 px-2 py-1 rounded-lg">
-                                        🔴 Live Pass
-                                    </span>
-                                </div>
+                                <span className="text-[10px] font-mono font-bold text-[#429B50] bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                                    Live Pass
+                                </span>
                             </div>
 
-                            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                            <div className="divide-y divide-slate-200/80">
                                 {readyItemsToDistribute.map((item) => (
                                     <div
                                         key={item.key}
-                                        className="group relative flex flex-col justify-between rounded-xl border border-emerald-500/30 bg-white dark:bg-slate-900 p-3 shadow-xs hover:shadow-md hover:border-emerald-500 transition-all duration-200"
+                                        className="py-2 px-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50/70 transition"
                                     >
-                                        <div>
-                                            <div className="flex items-start justify-between gap-2 pb-1.5 border-b border-gray-100 dark:border-slate-800">
-                                                <div>
-                                                    <span className="inline-block text-xs font-black px-2 py-0.5 rounded-lg bg-orange-500 text-white shadow-xs">
-                                                        Table {item.tableNo}
+                                        <div className="min-w-0 flex-1 space-y-0.5">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <span className="text-xs font-black px-2 py-0.5 rounded bg-orange-500 text-white">
+                                                    Table {item.tableNo}
+                                                </span>
+                                                <span className="text-[11px] font-mono text-[#429B50] font-bold" title="Authoritative KOTItem ID">
+                                                    Item #{item.kotItemId || item.id}
+                                                </span>
+                                                {(item.kotNo || item.orderNo) && (
+                                                    <span className="text-[11px] font-mono text-[#6B7280] font-semibold">
+                                                        #{item.kotNo || item.orderNo}
                                                     </span>
-                                                    <span className="text-[10px] font-mono text-emerald-600 font-bold ml-1.5" title="Authoritative KOTItem ID">
-                                                        Item #{item.kotItemId || item.id}
-                                                    </span>
-                                                    {(item.kotNo || item.orderNo) && (
-                                                        <span className="text-[10px] font-mono text-emerald-600 font-bold ml-1">
-                                                            #{item.kotNo || item.orderNo}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <span className="text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                                                )}
+                                                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-50 text-[#429B50] border border-emerald-200">
                                                     {item.stationName}
                                                 </span>
                                             </div>
-
-                                            <div className="py-2 space-y-1">
+                                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
                                                 {item.itemsList.map((food, fIdx) => (
-                                                    <div key={fIdx} className="flex items-center justify-between text-xs">
-                                                        <span className="font-extrabold text-[color:var(--app-text)] flex items-center gap-1.5">
-                                                            <span className="text-emerald-600 font-mono font-black">{food.qty}x</span>
-                                                            <span>{food.name}</span>
-                                                        </span>
-                                                        {food.notes && (
-                                                            <span className="text-[9px] text-amber-600 italic">({food.notes})</span>
-                                                        )}
-                                                    </div>
+                                                    <span key={fIdx} className="font-bold text-[#1F2937]">
+                                                        <span className="text-orange-600 font-black mr-1">{food.qty}x</span>
+                                                        {food.name}
+                                                        {food.notes && <span className="text-[11px] italic text-amber-700 ml-1">({food.notes})</span>}
+                                                    </span>
                                                 ))}
+                                                {item.waiterName && (
+                                                    <span className="text-[11px] text-[#6B7280]">
+                                                        Assigned: <strong className="text-[#1F2937]">{item.waiterName}</strong>
+                                                    </span>
+                                                )}
                                             </div>
-
-                                            {item.waiterName && (
-                                                <p className="text-[10px] theme-muted pt-1 border-t border-gray-100 dark:border-slate-800 flex items-center gap-1">
-                                                    <span>👤 Assigned:</span> <strong className="text-[color:var(--app-text)]">{item.waiterName}</strong>
-                                                </p>
-                                            )}
                                         </div>
 
-                                        <div className="pt-2 mt-2 border-t border-gray-100 dark:border-slate-800 flex items-center gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={() => handleMarkItemServed(item)}
-                                                disabled={Boolean(distributingItemIds[item.kotItemId || item.id])}
-                                                className={`flex-1 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-black text-xs shadow-xs active:scale-95 transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                                                    distributingItemIds[item.kotItemId || item.id] ? "opacity-60 cursor-not-allowed" : ""
-                                                }`}
-                                            >
-                                                <Check className="h-3.5 w-3.5 stroke-[3]" /> {distributingItemIds[item.kotItemId || item.id] ? "Serving..." : "Served / Distributed"}
-                                            </button>
-                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleMarkItemServed(item)}
+                                            disabled={Boolean(distributingItemIds[item.kotItemId || item.id])}
+                                            className={`px-3 py-1.5 rounded-lg bg-[#429B50] hover:bg-emerald-700 text-white font-black text-xs transition inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 ${distributingItemIds[item.kotItemId || item.id] ? "opacity-60 cursor-not-allowed" : ""}`}
+                                        >
+                                            <Check className="h-3.5 w-3.5 stroke-[3]" /> {distributingItemIds[item.kotItemId || item.id] ? "Serving..." : "Served / Distributed"}
+                                        </button>
                                     </div>
                                 ))}
                             </div>
                         </div>
                     )}
 
-                    {/* Status Summary & Section Filters Bar */}
-                    <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 rounded-2xl border border-[color:var(--app-border)]/40 bg-white dark:bg-slate-900 p-3 shadow-xs text-xs">
-                        {/* Section Filter Tabs */}
-                        <div className="flex items-center gap-1 bg-black/5 dark:bg-white/5 p-1 rounded-xl overflow-x-auto scrollbar-none max-w-full shrink-0">
-                            {sections.map((sec) => (
+                    {/* Section / Table Selection & Status Summary Bar (Paper Style) */}
+                    <div className="flex flex-col gap-2.5 pb-3 border-b border-slate-200/80 text-xs">
+                        <div className="flex flex-col lg:flex-row items-stretch lg:items-end justify-between gap-2.5">
+                            {/* Side-by-side Section & Table Dropdowns (2-column 50/50 grid on mobile, flexible on tablet, side-by-side on desktop) */}
+                            <div className="grid grid-cols-2 md:flex md:flex-wrap lg:flex-nowrap md:items-end gap-2 sm:gap-2.5 flex-1 min-w-0">
+                                <div className="flex flex-col gap-1 min-w-0 w-full md:w-auto md:min-w-[180px]">
+                                    <label
+                                        htmlFor="server-select-section"
+                                        className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-[#6B7280] truncate"
+                                    >
+                                        Select Section
+                                    </label>
+                                    <select
+                                        id="server-select-section"
+                                        data-testid="server-select-section"
+                                        value={activeSectionFilter}
+                                        onChange={(e) => handleSectionFilterChange(e.target.value)}
+                                        className="w-full min-w-0 truncate rounded-lg border border-slate-200 bg-white px-2 sm:px-3 py-1.5 text-xs font-semibold text-[#1F2937] outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 cursor-pointer"
+                                    >
+                                        <option value="ALL">All Sections</option>
+                                        {restaurantSections.length === 0 ? (
+                                            <option value="" disabled>
+                                                No sections available
+                                            </option>
+                                        ) : (
+                                            restaurantSections.map((sec) => (
+                                                <option key={sec} value={sec}>
+                                                    {sec}
+                                                </option>
+                                            ))
+                                        )}
+                                    </select>
+                                </div>
+
+                                <div className="flex flex-col gap-1 min-w-0 w-full md:w-auto md:min-w-[200px]">
+                                    <label
+                                        htmlFor="server-select-table"
+                                        className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-[#6B7280] truncate"
+                                    >
+                                        Select Table
+                                    </label>
+                                    <select
+                                        id="server-select-table"
+                                        data-testid="server-select-table"
+                                        value={selectedTableFilter}
+                                        onChange={(e) => setSelectedTableFilter(e.target.value)}
+                                        className="w-full min-w-0 truncate rounded-lg border border-slate-200 bg-white px-2 sm:px-3 py-1.5 text-xs font-semibold text-[#1F2937] outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 cursor-pointer"
+                                    >
+                                        <option value="ALL">All Tables</option>
+                                        {tablesForSelectedSection.length === 0 ? (
+                                            <option value="" disabled>
+                                                No tables in this section
+                                            </option>
+                                        ) : (
+                                            tablesForSelectedSection.map((t) => {
+                                                const info = getTableAvailabilityInfo(t);
+                                                return (
+                                                    <option key={t.id} value={String(t.id)}>
+                                                        Table {t.tableNo} — {info.label}
+                                                    </option>
+                                                );
+                                            })
+                                        )}
+                                    </select>
+                                </div>
+
+                                {selectedFilterTableObj && (
+                                    <div
+                                        data-testid="selected-table-status-badge"
+                                        className="col-span-2 md:col-span-1 flex items-center gap-1.5 pb-0.5 md:pb-1 shrink-0"
+                                    >
+                                        <span
+                                            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-bold ${getTableAvailabilityInfo(selectedFilterTableObj).badgeClass
+                                                }`}
+                                        >
+                                            <span>Table {selectedFilterTableObj.tableNo}:</span>
+                                            <span>{getTableAvailabilityInfo(selectedFilterTableObj).label}</span>
+                                        </span>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Search Input */}
+                            <div className="relative w-full lg:w-64 shrink-0">
+                                <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-[#6B7280]" />
+                                <input
+                                    id="server-table-search"
+                                    name="serverTableSearch"
+                                    aria-label="Search tables, waiters, guests"
+                                    type="text"
+                                    placeholder="Search table #, waiter, guest..."
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    className="w-full border-b border-slate-300 focus:border-orange-500 bg-transparent pl-8 pr-3 py-1.5 text-xs text-[#1F2937] placeholder:text-[#6B7280] outline-none transition"
+                                />
+                            </div>
+                        </div>
+
+                        {/* Table Status Legend Badges & Column Visibility Control */}
+                        <div
+                            data-testid="server-status-legend-row"
+                            className="flex items-center justify-between gap-2 pt-1"
+                        >
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] min-w-0 flex-1">
+                                <span className="flex items-center gap-1.5 text-[#1F2937] whitespace-nowrap">
+                                    <span className="h-2.5 w-2.5 rounded-full border border-slate-400 bg-white"></span> Available ({statusCounts.available})
+                                </span>
+                                <span className="flex items-center gap-1.5 text-purple-700 font-medium whitespace-nowrap">
+                                    <span className="h-2.5 w-2.5 rounded-full bg-purple-500"></span> Reserved ({statusCounts.reserved})
+                                </span>
+                                <span className="flex items-center gap-1.5 text-sky-700 font-medium whitespace-nowrap">
+                                    <span className="h-2.5 w-2.5 rounded-full bg-sky-500"></span> Occupied ({statusCounts.occupied})
+                                </span>
+                                {statusCounts.dirty > 0 && (
+                                    <span className="flex items-center gap-1.5 text-amber-700 font-bold whitespace-nowrap">
+                                        <span className="h-2.5 w-2.5 rounded-full bg-amber-500"></span> Cleaning Needed ({statusCounts.dirty})
+                                    </span>
+                                )}
+                                <span className="flex items-center gap-1.5 text-[#6B7280] font-medium whitespace-nowrap">
+                                    <span className="h-2.5 w-2.5 rounded-full bg-slate-500"></span> Blocked ({statusCounts.blocked})
+                                </span>
+                            </div>
+
+                            <div className="relative shrink-0">
                                 <button
-                                    key={sec}
+                                    ref={columnVisibilityTriggerRef}
                                     type="button"
-                                    onClick={() => setActiveSectionFilter(sec)}
-                                    className={`rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold transition whitespace-nowrap ${
-                                        activeSectionFilter === sec
-                                            ? "bg-orange-500 text-white shadow-xs"
-                                            : "theme-muted hover:text-[color:var(--app-text)]"
+                                    data-testid="server-column-visibility-trigger"
+                                    aria-label="Column Visibility"
+                                    aria-expanded={isColumnVisibilityOpen}
+                                    aria-controls="server-column-visibility-popover"
+                                    title="Column Visibility"
+                                    onClick={() => setIsColumnVisibilityOpen((prev) => !prev)}
+                                    className={`flex items-center justify-center rounded-lg border w-7 h-7 sm:w-8 sm:h-8 shrink-0 transition cursor-pointer ${
+                                        isColumnVisibilityOpen
+                                            ? "border-orange-500 bg-orange-500 text-white shadow-xs"
+                                            : "border-slate-200 bg-white text-[#6B7280] hover:text-orange-600 hover:border-orange-300"
                                     }`}
                                 >
-                                    {sec}
+                                    <Columns3 className="h-3.5 w-3.5" />
                                 </button>
-                            ))}
-                        </div>
 
-                        {/* Search Input */}
-                        <div className="relative w-full md:w-60 lg:w-72">
-                            <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 theme-muted" />
-                            <input
-                                id="server-table-search"
-                                name="serverTableSearch"
-                                aria-label="Search tables, waiters, guests"
-                                type="text"
-                                placeholder="Search table #, waiter, guest..."
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                className="w-full rounded-xl border border-[color:var(--app-border)]/40 bg-transparent pl-8 pr-3 py-1.5 text-xs text-[color:var(--app-text)] outline-none focus:border-orange-500"
-                            />
-                        </div>
-
-                        {/* Table Status Legend Badges */}
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] overflow-x-auto scrollbar-none py-0.5 border-t md:border-t-0 border-gray-100 dark:border-slate-800 pt-2 md:pt-0">
-                            <span className="flex items-center gap-1 text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                                <span className="h-2.5 w-2.5 rounded-full border border-slate-400 bg-white dark:bg-slate-800"></span> Available ({statusCounts.available})
-                            </span>
-                            <span className="flex items-center gap-1 text-purple-600 dark:text-purple-400 font-medium whitespace-nowrap">
-                                <span className="h-2.5 w-2.5 rounded-full bg-purple-500"></span> Reserved ({statusCounts.reserved})
-                            </span>
-                            <span className="flex items-center gap-1 text-sky-600 dark:text-sky-400 font-medium whitespace-nowrap">
-                                <span className="h-2.5 w-2.5 rounded-full bg-sky-500"></span> Occupied ({statusCounts.occupied})
-                            </span>
-                            {statusCounts.dirty > 0 && (
-                                <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-bold whitespace-nowrap">
-                                    <span className="h-2.5 w-2.5 rounded-full bg-amber-500 animate-pulse"></span> Cleaning Needed ({statusCounts.dirty})
-                                </span>
-                            )}
-                            <span className="flex items-center gap-1 text-slate-500 dark:text-slate-400 font-medium whitespace-nowrap">
-                                <span className="h-2.5 w-2.5 rounded-full bg-slate-500"></span> Blocked 🔒 ({statusCounts.blocked})
-                            </span>
+                                {isColumnVisibilityOpen && (
+                                    <div
+                                        ref={columnVisibilityPanelRef}
+                                        id="server-column-visibility-popover"
+                                        data-testid="server-column-visibility-popover"
+                                        role="dialog"
+                                        aria-label="Column Visibility"
+                                        className="absolute right-0 top-9 z-40 w-52 bg-white text-[#1F2937] rounded-xl border border-slate-200 shadow-lg p-2.5 space-y-1.5 animate-in fade-in duration-150"
+                                    >
+                                        <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
+                                            <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#6B7280]">
+                                                Show Columns
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setVisibleColumns({
+                                                        seats: true,
+                                                        section: true,
+                                                        status: true,
+                                                        orderDetails: true,
+                                                        server: true,
+                                                        actions: true,
+                                                    })
+                                                }
+                                                className="text-[10px] font-bold text-orange-600 hover:text-orange-700 cursor-pointer"
+                                            >
+                                                Reset
+                                            </button>
+                                        </div>
+                                        <div className="space-y-1">
+                                            {TABLE_COLUMN_OPTIONS.map((col) => (
+                                                <label
+                                                    key={col.key}
+                                                    className="flex items-center gap-2 px-1.5 py-1 rounded-md hover:bg-orange-50/70 text-xs font-medium text-[#1F2937] cursor-pointer select-none"
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={Boolean(visibleColumns[col.key])}
+                                                        onChange={() =>
+                                                            setVisibleColumns((prev) => ({
+                                                                ...prev,
+                                                                [col.key]: !prev[col.key],
+                                                            }))
+                                                        }
+                                                        className="h-3.5 w-3.5 rounded border-slate-300 accent-orange-500 cursor-pointer"
+                                                    />
+                                                    <span>{col.label}</span>
+                                                </label>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     </div>
 
-                    {/* Interactive Table Cards Grid */}
+                    {/* Continuous Structured Table List (Paper Style) */}
                     {tablesLoading ? (
-                        <div className="flex justify-center p-12">
-                            <LoaderCircle className="h-8 w-8 animate-spin text-orange-500" />
+                        <div className="flex justify-center py-10">
+                            <LoaderCircle className="h-7 w-7 animate-spin text-orange-500" />
                         </div>
                     ) : filteredTables.length === 0 ? (
-                        <div className="rounded-2xl border border-dashed border-[color:var(--app-border)]/60 bg-white/40 dark:bg-slate-900/40 p-12 text-center theme-muted space-y-2">
-                            <LayoutGrid className="h-8 w-8 mx-auto opacity-40 text-orange-500" />
-                            <p className="font-bold text-xs">No dining tables match selected section or search filter.</p>
+                        <div className="py-10 text-center text-[#6B7280] space-y-2">
+                            <LayoutGrid className="h-7 w-7 mx-auto opacity-50 text-orange-500" />
+                            <p className="font-bold text-xs text-[#1F2937]">No dining tables match selected section or search filter.</p>
                         </div>
                     ) : (
-                        <div className="grid grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3">
+                        <div
+                            data-testid="server-table-list"
+                            className="divide-y divide-slate-200/80 border-b border-slate-200/80"
+                        >
                             {filteredTables.map((table) => {
                                 const isBlocked = Boolean(table.isBlocked);
                                 const isDirty = table.cleaningStatus === "DIRTY" || table.status === "DIRTY";
@@ -2086,258 +2927,449 @@ export default function Server() {
                                 const hasPendingPayment = !isBlocked && !isDirty && isTablePaymentPending(table);
                                 const isOccupied = !isBlocked && !isDirty && (hasActiveOrders || hasActiveSession || (!isExplicitlyFree && Boolean(table.isOccupied || hasPendingPayment || table.status === "OCCUPIED")));
                                 const isReserved = !isBlocked && !isOccupied && !isDirty && Boolean(table.isReserved || table.activeReservation);
+                                const rawNo = String(table.tableNo || "").trim();
+                                const readyCount = (table.id && readyItemsByTable.get(Number(table.id))) || readyItemsByTable.get(rawNo) || readyItemsByTable.get(rawNo.toLowerCase()) || 0;
+                                const assignedServerLabel = table.assignedWaiterName || (!isExplicitlyFree ? table.activeSession?.waiterName : null);
+                                const tableActiveItems = activeItemsByTable.get(Number(table.id)) || [];
+                                const isExpanded = expandedTableId === table.id;
+                                const activeOrdersCountForRow = Array.isArray(table.activeOrders) && table.activeOrders.length > 0
+                                    ? table.activeOrders.length
+                                    : (isOccupied ? (table.activeOrderCount || 1) : 0);
 
                                 return (
+                                    <div key={table.id}>
                                     <div
-                                        key={table.id}
                                         data-testid={`table-card-${table.id}`}
                                         onClick={() => handleSelectTableForOrder(table)}
-                                        className={`group relative flex flex-col justify-between rounded-2xl border p-3 cursor-pointer transition-all duration-200 shadow-xs hover:-translate-y-0.5 min-h-[155px] sm:min-h-[165px] h-full text-xs bg-white dark:bg-slate-900 ${
-                                            isBlocked
-                                                ? "border-slate-500/40 bg-slate-500/10 dark:bg-slate-950/40 opacity-75"
-                                                : isDirty
-                                                    ? "border-amber-500/50 bg-amber-500/5 dark:bg-amber-950/20 shadow-xs shadow-amber-500/10"
-                                                    : isOccupied
-                                                        ? "border-sky-500/40 bg-sky-500/5 dark:bg-sky-950/20"
-                                                        : isReserved
-                                                            ? "border-purple-500/40 bg-purple-500/5 dark:purple-950/20"
-                                                            : "border-gray-200 dark:border-slate-800 hover:border-orange-500/50"
+                                        className={`group py-2.5 sm:py-3 px-1 flex flex-col md:flex-row md:items-center justify-between gap-2.5 cursor-pointer transition hover:bg-slate-50/70 ${
+                                            isBlocked ? "opacity-75" : ""
                                         }`}
                                     >
-                                        {/* Table Header: Table # & Seats */}
-                                        <div className="flex justify-between items-start gap-1">
-                                            <div>
-                                                <h3 className="text-base sm:text-lg font-black tracking-tight text-[color:var(--app-text)]">
+                                        {/* Col 1: Table #, Capacity, Section, Ready Alert */}
+                                        <div className="min-w-0 flex-1 space-y-0.5">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <h3 className="text-sm sm:text-base font-black tracking-tight text-[#1F2937]">
                                                     {table.tableNo}
                                                 </h3>
-                                                <p className="text-[10px] theme-muted">{table.seats} Seats • {table.section || "Location not configured"}</p>
+                                                {(visibleColumns.seats || visibleColumns.section) && (
+                                                    <span className="text-xs text-[#6B7280]">
+                                                        {[
+                                                            visibleColumns.seats ? `${table.seats} Seats` : null,
+                                                            visibleColumns.section ? (table.section || "Location not configured") : null,
+                                                        ]
+                                                            .filter(Boolean)
+                                                            .join(" · ")}
+                                                    </span>
+                                                )}
+
+                                                {visibleColumns.status && (isBlocked ? (
+                                                    <span className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
+                                                        <Lock className="h-2.5 w-2.5" /> BLOCKED
+                                                    </span>
+                                                ) : isDirty ? (
+                                                    <span className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                                        <Sparkles className="h-2.5 w-2.5" /> CLEANING
+                                                    </span>
+                                                ) : isOccupied ? (
+                                                    <span className="rounded px-2 py-0.5 text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
+                                                        OCCUPIED
+                                                    </span>
+                                                ) : isReserved ? (
+                                                    <span className="rounded px-2 py-0.5 text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                                                        RESERVED
+                                                    </span>
+                                                ) : (
+                                                    <span className="rounded px-2 py-0.5 text-[10px] font-bold bg-emerald-50 text-[#429B50] border border-emerald-200">
+                                                        AVAILABLE
+                                                    </span>
+                                                ))}
+
+                                                {visibleColumns.status && readyCount > 0 && (
+                                                    <span className="inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] text-[#429B50] font-extrabold animate-pulse">
+                                                        <Bell className="h-3 w-3" />
+                                                        Ready to Distribute! ({readyCount})
+                                                    </span>
+                                                )}
                                             </div>
 
-                                            {/* Status Badge */}
-                                            {isBlocked ? (
-                                                <span className="flex items-center gap-1 rounded-full bg-slate-700 text-white px-2 py-0.5 text-[9px] font-bold shrink-0">
-                                                    <Lock className="h-2.5 w-2.5" /> BLOCKED
-                                                </span>
-                                            ) : isDirty ? (
-                                                <span className="rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 px-2 py-0.5 text-[9px] font-bold border border-amber-500/30 shrink-0 flex items-center gap-1 animate-pulse">
-                                                    <Sparkles className="h-2.5 w-2.5" /> CLEANING
-                                                </span>
-                                            ) : isOccupied ? (
-                                                <span className="rounded-full bg-sky-500/20 text-sky-600 dark:text-sky-400 px-2 py-0.5 text-[9px] font-bold border border-sky-500/30 shrink-0">
-                                                    OCCUPIED
-                                                </span>
-                                            ) : isReserved ? (
-                                                <span className="rounded-full bg-purple-500/20 text-purple-600 dark:text-purple-400 px-2 py-0.5 text-[9px] font-bold border border-purple-500/30 shrink-0">
-                                                    RESERVED
-                                                </span>
-                                            ) : (
-                                                <span className="rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 text-[9px] font-bold border border-emerald-500/30 shrink-0">
-                                                    AVAILABLE
-                                                </span>
-                                            )}
-                                        </div>
-
-                                        {/* Table Content Details */}
-                                        <div className="my-1.5 text-[11px] space-y-1">
-                                            {/* Ready Items Alert for this Table */}
-                                            {(() => {
-                                                const rawNo = String(table.tableNo || "").trim();
-                                                const count = (table.id && readyItemsByTable.get(Number(table.id))) || readyItemsByTable.get(rawNo) || readyItemsByTable.get(rawNo.toLowerCase()) || 0;
-                                                if (count <= 0) return null;
-                                                return (
-                                                    <div className="flex items-center justify-between rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2 py-1 text-[10px] text-emerald-700 dark:text-emerald-300 font-extrabold animate-pulse">
-                                                        <span className="flex items-center gap-1">
-                                                            <Bell className="h-3 w-3 animate-bounce text-emerald-500" />
-                                                            <span>Ready to Distribute!</span>
+                                            {/* Operational Details Line */}
+                                            {(visibleColumns.orderDetails || visibleColumns.server) && (
+                                            <div className="flex items-center gap-x-3 gap-y-0.5 flex-wrap text-xs text-[#6B7280]">
+                                                {visibleColumns.orderDetails && (isBlocked ? (
+                                                    <span className="italic">Reason: {table.blockReason || "Maintenance"}</span>
+                                                ) : isOccupied ? (
+                                                    <>
+                                                        <span className="font-semibold text-sky-700">
+                                                            {activeOrdersCountForRow} Active Order{activeOrdersCountForRow === 1 ? "" : "s"}
                                                         </span>
-                                                        <span className="bg-emerald-500 text-white px-1.5 py-0.2 rounded-full font-black text-[9px]">
-                                                            {count}
-                                                        </span>
-                                                    </div>
-                                                );
-                                            })()}
-
-                                            {isBlocked ? (
-                                                <p className="text-slate-600 dark:text-slate-400 italic text-[10px] truncate">
-                                                    Reason: {table.blockReason || "Maintenance"}
-                                                </p>
-                                            ) : isOccupied ? (
-                                                <div className="space-y-1">
-                                                    {Array.isArray(table.activeOrders) && table.activeOrders.length > 0 ? (
-                                                        <div className="space-y-0.5">
-                                                            <p className="font-bold text-sky-600 dark:text-sky-400">
-                                                                {table.activeOrders.length} Active Order(s)
-                                                            </p>
-                                                            {table.activeOrders.slice(0, 1).map((ord) => (
-                                                                <p key={ord.id || ord.orderNo} className="text-[10px] text-slate-600 dark:text-slate-300 truncate">
-                                                                    <span className="font-bold text-slate-700 dark:text-slate-200">#{ord.orderNo || ord.id}:</span>{" "}
-                                                                    {Array.isArray(ord.items) && ord.items.length > 0
-                                                                        ? ord.items.map((it) => `${it.qty || 1}x ${it.itemName}`).join(", ")
-                                                                        : `${ord.status}`}
-                                                                </p>
-                                                            ))}
-                                                        </div>
-                                                    ) : (
-                                                        <p className="font-bold text-sky-600 dark:text-sky-400">
-                                                            {table.activeOrderCount || 1} Active Order(s)
-                                                        </p>
-                                                    )}
-                                                    {(() => {
-                                                        const resolvedStatus = resolveTableActiveOrderStatus(table);
-                                                        const activeStatus = (resolvedStatus === "DELIVERED" || resolvedStatus === "READY" || resolvedStatus === "PREPARING" || resolvedStatus === "PLACED" || resolvedStatus === "ACCEPTED")
-                                                            ? resolvedStatus
-                                                            : (hasPendingPayment ? "PAYMENT_PENDING" : resolvedStatus);
-                                                        if (!activeStatus) return null;
-                                                        const cfg = ORDER_STATUS_CONFIG[activeStatus] || {
-                                                            label: activeStatus,
-                                                            icon: "📋",
-                                                            className: "bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/30",
-                                                        };
-                                                        return (
-                                                            <div className="flex items-center gap-1.5 text-[11px] font-semibold py-0.5">
-                                                                <span className="theme-muted text-[10px]">Order Status:</span>
-                                                                <span
-                                                                    data-testid={`order-status-${table.id || table.tableNo}`}
-                                                                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide border ${cfg.className}`}
-                                                                >
-                                                                    {cfg.icon && <span className="mr-1">{cfg.icon}</span>}
-                                                                    {cfg.label}
+                                                        {(tableActiveItems.length > 0 || hasActiveOrders) && (
+                                                            <button
+                                                                type="button"
+                                                                data-testid={`table-items-toggle-${table.id}`}
+                                                                aria-expanded={isExpanded}
+                                                                aria-controls={`table-items-panel-${table.id}`}
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    setExpandedTableId((prev) => (prev === table.id ? null : table.id));
+                                                                }}
+                                                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold transition cursor-pointer border ${
+                                                                    isExpanded
+                                                                        ? "bg-orange-500 text-white border-orange-500"
+                                                                        : "bg-orange-50 text-orange-700 border-orange-200 hover:bg-orange-100"
+                                                                }`}
+                                                                title={isExpanded ? "Hide table items" : "Expand table items"}
+                                                            >
+                                                                <span>
+                                                                    {tableActiveItems.length} {tableActiveItems.length === 1 ? "Item" : "Items"}
                                                                 </span>
-                                                            </div>
-                                                        );
-                                                    })()}
-                                                    {(table.assignedWaiterName || table.activeSession?.waiterName) ? (
-                                                        <p className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 truncate flex items-center gap-1">
-                                                            <span>👤</span> Server: <span className="font-bold">{table.assignedWaiterName || table.activeSession?.waiterName}</span>
-                                                        </p>
-                                                    ) : (
-                                                        <p className="text-[10px] theme-muted italic">No server assigned</p>
-                                                    )}
-                                                    {hasPendingPayment && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                setSettlementTable(table);
-                                                            }}
-                                                            className="w-full mt-2 py-1.5 px-3 rounded-lg bg-orange-500 hover:bg-orange-600 active:scale-[0.98] text-white font-bold text-xs shadow-sm shadow-orange-500/25 flex items-center justify-center gap-1.5 transition cursor-pointer"
-                                                            data-testid={`settle-payment-btn-${table.id || table.tableNo}`}
-                                                        >
-                                                            💳 Settle Payment
-                                                        </button>
-                                                    )}
-                                                    {hasSteward && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={async (e) => {
-                                                                e.stopPropagation();
-                                                                try {
-                                                                    await axios.post(
-                                                                        `${API}/api/v1/staff/tasks/request`,
-                                                                        {
-                                                                            restaurantId,
-                                                                            tableId: table.id,
-                                                                            tableNo: table.tableNo,
-                                                                            title: `Service Assistance - Table ${table.tableNo}`,
-                                                                            description: "Water, cutlery, or guest assistance requested by server",
-                                                                            category: "SERVICE",
-                                                                            taskType: "SERVICE",
-                                                                            roleTarget: "STEWARD",
-                                                                            priority: "MEDIUM",
-                                                                        },
-                                                                        { headers: { Authorization: `Bearer ${token}` } }
-                                                                    );
-                                                                    showToast({
-                                                                        title: "Steward Called 🛎️",
-                                                                        message: `Service request dispatched for Table ${table.tableNo}.`,
-                                                                        variant: "success",
-                                                                    });
-                                                                } catch (err) {
-                                                                    showToast({ title: "Error", message: "Failed to dispatch steward request", variant: "error" });
-                                                                }
-                                                            }}
-                                                            className="w-full mt-1.5 py-1 px-2 rounded-lg bg-neutral-100 hover:bg-neutral-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-[10px] border border-slate-300 dark:border-slate-700 flex items-center justify-center gap-1 transition"
-                                                            title="Call floor steward for water, cutlery or table assistance"
-                                                        >
-                                                            🛎️ Call Steward
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            ) : isReserved ? (
-                                                <div className="space-y-0.5">
-                                                    <p className="font-bold text-purple-600 dark:text-purple-400 truncate">
-                                                        👤 {table.activeReservation?.customerName || "Reserved"}
-                                                    </p>
-                                                    <p className="text-[10px] theme-muted font-mono">
-                                                        ⏰ {table.activeReservation?.startTime} – {table.activeReservation?.endTime}
-                                                    </p>
-                                                    {(table.assignedWaiterName || table.activeSession?.waiterName) && (
-                                                        <p className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 truncate flex items-center gap-1">
-                                                            <span>👤</span> Server: <span className="font-bold">{table.assignedWaiterName || table.activeSession?.waiterName}</span>
-                                                        </p>
-                                                    )}
-                                                </div>
-                                            ) : isDirty ? (
-                                                <div className="space-y-1">
-                                                    <p className="text-[10px] text-amber-500 font-bold">Needs cleaning before seating</p>
-                                                    {hasCleaner && (
-                                                        <span className="inline-flex items-center gap-1 text-[10px] text-amber-400">
-                                                            <Sparkles className="h-3 w-3" /> Cleaner alerted
+                                                                <ChevronDown
+                                                                    className={`h-3.5 w-3.5 transition-transform duration-150 ${isExpanded ? "rotate-180" : ""}`}
+                                                                />
+                                                            </button>
+                                                        )}
+                                                        {(() => {
+                                                            const resolvedStatus = resolveTableActiveOrderStatus(table);
+                                                            const activeStatus = (resolvedStatus === "DELIVERED" || resolvedStatus === "READY" || resolvedStatus === "PREPARING" || resolvedStatus === "PLACED" || resolvedStatus === "ACCEPTED")
+                                                                ? resolvedStatus
+                                                                : (hasPendingPayment ? "PAYMENT_PENDING" : resolvedStatus);
+                                                            if (!activeStatus) return null;
+                                                            const cfg = ORDER_STATUS_CONFIG[activeStatus] || {
+                                                                label: activeStatus,
+                                                                icon: "📋",
+                                                                className: "bg-slate-100 text-slate-700 border-slate-300",
+                                                            };
+                                                            return (
+                                                                <span className="inline-flex items-center gap-1">
+                                                                    <span className="text-[#6B7280] text-[10px]">Order Status:</span>
+                                                                    <span
+                                                                        data-testid={`order-status-${table.id || table.tableNo}`}
+                                                                        className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border ${cfg.className}`}
+                                                                    >
+                                                                        {cfg.icon && <span className="mr-1">{cfg.icon}</span>}
+                                                                        {cfg.label}
+                                                                    </span>
+                                                                </span>
+                                                            );
+                                                        })()}
+                                                    </>
+                                                ) : isReserved ? (
+                                                    <>
+                                                        <span className="font-semibold text-purple-700">
+                                                            {table.activeReservation?.customerName || "Reserved"}
                                                         </span>
-                                                    )}
-                                                </div>
-                                            ) : (
-                                                <div className="space-y-0.5">
-                                                    <p className="text-[10px] theme-muted opacity-75">Click to open table & take order</p>
-                                                    {(table.assignedWaiterName || (!isExplicitlyFree && table.activeSession?.waiterName)) ? (
-                                                        <p className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 truncate flex items-center gap-1">
-                                                            <span>👤</span> Server: <span className="font-bold">{table.assignedWaiterName || table.activeSession?.waiterName}</span>
-                                                        </p>
-                                                    ) : (
-                                                        <p className="text-[10px] theme-muted italic">Unassigned</p>
-                                                    )}
-                                                </div>
+                                                        <span className="font-mono text-[11px]">
+                                                            {table.activeReservation?.startTime} – {table.activeReservation?.endTime}
+                                                        </span>
+                                                    </>
+                                                ) : isDirty ? (
+                                                    <span className="text-amber-700 font-semibold">
+                                                        Needs cleaning before seating{hasCleaner ? " · Cleaner alerted" : ""}
+                                                    </span>
+                                                ) : (
+                                                    <span>Click to open table & take order</span>
+                                                ))}
+
+                                                {visibleColumns.server && (
+                                                <span>
+                                                    Server:{" "}
+                                                    <strong className={assignedServerLabel ? "text-[#1F2937]" : "text-[#6B7280] font-normal italic"}>
+                                                        {assignedServerLabel || (isOccupied ? "No server assigned" : "Unassigned")}
+                                                    </strong>
+                                                </span>
+                                                )}
+                                            </div>
                                             )}
                                         </div>
 
-                                        {/* Card Footer Actions */}
-                                        <div className="flex justify-between items-center pt-1.5 border-t border-[color:var(--app-border)]/30 text-[10px]">
+                                        {/* Col 2: Row Actions */}
+                                        {visibleColumns.actions && (
+                                        <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
+                                            {hasPendingPayment && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setSettlementTable(table);
+                                                    }}
+                                                    className="px-2.5 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs flex items-center gap-1 transition cursor-pointer"
+                                                    data-testid={`settle-payment-btn-${table.id || table.tableNo}`}
+                                                >
+                                                    💳 Settle Payment
+                                                </button>
+                                            )}
+
+                                            {isOccupied && hasSteward && (
+                                                <button
+                                                    type="button"
+                                                    onClick={async (e) => {
+                                                        e.stopPropagation();
+                                                        try {
+                                                            await axios.post(
+                                                                `${API}/api/v1/staff/tasks/request`,
+                                                                {
+                                                                    restaurantId,
+                                                                    tableId: table.id,
+                                                                    tableNo: table.tableNo,
+                                                                    title: `Service Assistance - Table ${table.tableNo}`,
+                                                                    description: "Water, cutlery, or guest assistance requested by server",
+                                                                    category: "SERVICE",
+                                                                    taskType: "SERVICE",
+                                                                    roleTarget: "STEWARD",
+                                                                    priority: "MEDIUM",
+                                                                },
+                                                                { headers: { Authorization: `Bearer ${token}` } }
+                                                            );
+                                                            if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
+                setRealtimeItemStatusOverrides((prev) => ({
+                    ...prev,
+                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
+                }));
+            }
+
+            showToast({
+                                                                title: "Steward Called 🛎️",
+                                                                message: `Service request dispatched for Table ${table.tableNo}.`,
+                                                                variant: "success",
+                                                            });
+                                                        } catch {
+                                                            if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
+                setRealtimeItemStatusOverrides((prev) => ({
+                    ...prev,
+                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
+                }));
+            }
+
+            showToast({ title: "Error", message: "Failed to dispatch steward request", variant: "error" });
+                                                        }
+                                                    }}
+                                                    className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[#1F2937] font-semibold text-xs transition cursor-pointer"
+                                                    title="Call floor steward for water, cutlery or table assistance"
+                                                >
+                                                    Call Steward
+                                                </button>
+                                            )}
+
                                             <button
                                                 type="button"
                                                 onClick={(e) => {
                                                     e.stopPropagation();
                                                     setBlockModalTable(table);
                                                 }}
-                                                className="theme-muted hover:text-slate-900 dark:hover:text-white font-semibold flex items-center gap-1 py-0.5"
+                                                className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[#1F2937] font-semibold text-xs inline-flex items-center gap-1 transition cursor-pointer"
                                             >
-                                                {isBlocked ? <Unlock className="h-3 w-3 text-emerald-500" /> : <Lock className="h-3 w-3 text-slate-400" />}
-                                                {isBlocked ? "Unblock" : "Block"}
+                                                {isBlocked ? <Unlock className="h-3 w-3 text-[#429B50]" /> : <Lock className="h-3 w-3 text-[#6B7280]" />}
+                                                <span>{isBlocked ? "Unblock" : "Block"}</span>
                                             </button>
 
-                                            <div className="flex items-center gap-1.5">
-                                                {isOccupied && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            if (window.confirm(`Are you sure you want to free Table ${table.tableNo}?`)) {
-                                                                handleClearTable(table);
-                                                            }
-                                                        }}
-                                                        className="px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 font-bold transition flex items-center gap-1"
-                                                        title="Free / Clear Table"
-                                                    >
-                                                        <Trash2 className="h-2.5 w-2.5" /> Free
-                                                    </button>
-                                                )}
+                                            {isOccupied && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        if (window.confirm(`Are you sure you want to free Table ${table.tableNo}?`)) {
+                                                            handleClearTable(table);
+                                                        }
+                                                    }}
+                                                    className="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-[#EF4444] font-bold text-xs transition inline-flex items-center gap-1 cursor-pointer"
+                                                    title="Free / Clear Table"
+                                                >
+                                                    <Trash2 className="h-3 w-3" />
+                                                    <span>Free</span>
+                                                </button>
+                                            )}
 
-                                                {!isBlocked && (
-                                                    <span className="font-bold text-orange-500 group-hover:translate-x-0.5 transition flex items-center gap-0.5">
-                                                        Select →
-                                                    </span>
-                                                )}
-                                            </div>
+                                            {!isBlocked && (
+                                                <span className="px-2.5 py-1 rounded-lg bg-orange-500 text-white font-bold text-xs group-hover:bg-orange-600 transition">
+                                                    Select →
+                                                </span>
+                                            )}
                                         </div>
+                                        )}
+                                    </div>
+                                    {isExpanded && (
+                                        <div
+                                            id={`table-items-panel-${table.id}`}
+                                            data-testid={`table-items-panel-${table.id}`}
+                                            onClick={(e) => e.stopPropagation()}
+                                            className="bg-orange-50/30 border-t border-slate-200/80 px-2 sm:px-3 py-2.5 text-xs space-y-2"
+                                        >
+                                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-[#1F2937]">
+                                                <span>
+                                                    Table {table.tableNo} — {activeOrdersCountForRow} Active Order{activeOrdersCountForRow === 1 ? "" : "s"} — {tableActiveItems.length} {tableActiveItems.length === 1 ? "Item" : "Items"}
+                                                </span>
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    {assignedServerLabel && (
+                                                        <span className="text-[#6B7280] font-semibold">
+                                                            Assigned Server: <strong className="text-[#1F2937]">{assignedServerLabel}</strong>
+                                                        </span>
+                                                    )}
+                                                    {isPrintServingMode && (() => {
+                                                        const deliveredItemsForBulk = tableActiveItems.filter((it) =>
+                                                            Boolean(it.isDelivered || it.prepStatus === "DELIVERED" || it.prepStatus === "SERVED")
+                                                        );
+                                                        const undeliveredItemsForBulk = tableActiveItems.filter(
+                                                            (it) => !deliveredItemsForBulk.includes(it) && Boolean(it.kotItemId || it.id)
+                                                        );
+                                                        const allDeliveredForBulk =
+                                                            tableActiveItems.length === 0 ||
+                                                            (tableActiveItems.length > 0 && deliveredItemsForBulk.length === tableActiveItems.length);
+                                                        const isPartiallyDeliveredForBulk =
+                                                            deliveredItemsForBulk.length > 0 && undeliveredItemsForBulk.length > 0;
+                                                        const isBulkDelivering = Boolean(bulkDeliveringTableIds[table.id]);
+
+                                                        return (
+                                                            <>
+                                                                {isPartiallyDeliveredForBulk && (
+                                                                    <span
+                                                                        data-testid={`bulk-partially-delivered-${table.id}`}
+                                                                        className="inline-flex items-center rounded px-2 py-0.5 text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200"
+                                                                    >
+                                                                        PARTIALLY DELIVERED
+                                                                    </span>
+                                                                )}
+                                                                {allDeliveredForBulk ? (
+                                                                    <span
+                                                                        data-testid={`bulk-all-delivered-${table.id}`}
+                                                                        className="inline-flex items-center rounded px-2.5 py-1 text-[10px] font-bold bg-emerald-50 text-[#429B50] border border-emerald-200"
+                                                                    >
+                                                                        ALL DELIVERED
+                                                                    </span>
+                                                                ) : (
+                                                                    <button
+                                                                        type="button"
+                                                                        data-testid={`bulk-mark-delivered-${table.id}`}
+                                                                        disabled={isBulkDelivering || undeliveredItemsForBulk.length === 0}
+                                                                        onClick={() => handleBulkMarkAllDelivered(table, undeliveredItemsForBulk)}
+                                                                        className="inline-flex items-center justify-center rounded-md bg-orange-500 hover:bg-orange-600 disabled:opacity-50 px-3 py-1 text-[11px] font-bold text-white shadow-2xs transition cursor-pointer whitespace-nowrap"
+                                                                    >
+                                                                        {isBulkDelivering ? "Delivering..." : "Mark All Delivered"}
+                                                                    </button>
+                                                                )}
+                                                            </>
+                                                        );
+                                                    })()}
+                                                </div>
+                                            </div>
+                                            {tableActiveItems.length === 0 ? (
+                                                <p className="text-[11px] text-[#6B7280] py-1">
+                                                    All items for this table have been delivered.
+                                                </p>
+                                            ) : (
+                                                <div className="overflow-x-auto">
+                                                    <table className="w-full text-left border-collapse text-[11px]">
+                                                        <thead>
+                                                            <tr className="border-b border-slate-200 text-[#6B7280] uppercase text-[10px] tracking-wider">
+                                                                <th className="py-1.5 pr-3 font-bold">Item</th>
+                                                                <th className="py-1.5 px-2 text-right font-bold">Qty</th>
+                                                                <th className="py-1.5 px-2 font-bold">Order</th>
+                                                                <th className="py-1.5 px-2 font-bold">KOT</th>
+                                                                <th className="py-1.5 px-2 font-bold">Kitchen Status</th>
+                                                                <th className="py-1.5 px-2 font-bold">Service</th>
+                                                                <th className="py-1.5 px-2 font-bold">Server</th>
+                                                                {isPrintServingMode && (
+                                                                    <th className="py-1.5 pl-2 text-right font-bold">Action</th>
+                                                                )}
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody className="divide-y divide-slate-200/70">
+                                                            {tableActiveItems.map((it) => {
+                                                                const isDelivered = Boolean(it.isDelivered || it.prepStatus === "DELIVERED" || it.prepStatus === "SERVED");
+                                                                const isEligibleToDeliver =
+                                                                    !isDelivered &&
+                                                                    it.prepStatus !== "CANCELLED" &&
+                                                                    Boolean(it.kotItemId);
+                                                                const isDelivering = Boolean(it.kotItemId && distributingItemIds[it.kotItemId]);
+                                                                const canDeliver = isEligibleToDeliver && !isDelivering;
+                                                                const serviceLabel = isDelivered
+                                                                    ? "Delivered"
+                                                                    : it.deliveryStatus === "READY_TO_SERVE"
+                                                                        ? "Ready to Serve"
+                                                                        : it.deliveryStatus === "OUT_FOR_SERVICE"
+                                                                            ? "Out for Service"
+                                                                            : "In Kitchen";
+                                                                return (
+                                                                    <tr key={it.key} data-testid={`expanded-table-item-${table.id}-${it.key}`}>
+                                                                        <td className="py-1.5 pr-3 font-semibold text-[#1F2937]">
+                                                                            <span>{it.itemName}</span>
+                                                                            {it.variantName && (
+                                                                                <span className="ml-1 text-[10px] text-[#6B7280] font-normal">({it.variantName})</span>
+                                                                            )}
+                                                                        </td>
+                                                                        <td className="py-1.5 px-2 text-right font-bold text-[#1F2937]">{it.qty}</td>
+                                                                        <td className="py-1.5 px-2 font-mono text-[#6B7280]">{it.orderNo}</td>
+                                                                        <td className="py-1.5 px-2 font-mono text-[#1F2937]">{it.kotNo}</td>
+                                                                        <td className="py-1.5 px-2">
+                                                                            <div className="flex items-center gap-1 flex-wrap">
+                                                                                <span
+                                                                                    className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-bold border ${
+                                                                                        isDelivered || it.prepStatus === "READY"
+                                                                                            ? "bg-emerald-50 text-[#429B50] border-emerald-200"
+                                                                                            : it.prepStatus === "PREPARING"
+                                                                                                ? "bg-orange-50 text-orange-700 border-orange-200"
+                                                                                                : "bg-slate-100 text-slate-700 border-slate-200"
+                                                                                    }`}
+                                                                                >
+                                                                                    {it.prepStatus}
+                                                                                </span>
+                                                                                {it.printStatus && (
+                                                                                    <span
+                                                                                        className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold border ${
+                                                                                            it.printStatus === "FAILED" || it.printStatus === "PRINT_FAILED"
+                                                                                                ? "bg-rose-50 text-rose-700 border-rose-200"
+                                                                                                : it.printStatus === "PRINTED"
+                                                                                                    ? "bg-emerald-50 text-[#429B50] border-emerald-200"
+                                                                                                    : "bg-amber-50 text-amber-700 border-amber-200"
+                                                                                        }`}
+                                                                                    >
+                                                                                        {it.printStatus}
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+                                                                        </td>
+                                                                        <td className="py-1.5 px-2 text-[#6B7280] font-medium">{serviceLabel}</td>
+                                                                        <td className="py-1.5 px-2 text-[#6B7280]">{it.assignedServer || "—"}</td>
+                                                                        {isPrintServingMode && (
+                                                                            <td className="py-1.5 pl-2 text-right">
+                                                                                {isDelivered ? (
+                                                                                    <span
+                                                                                        data-testid={`expanded-item-delivered-${it.kotItemId || it.key}`}
+                                                                                        className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold bg-emerald-50 text-[#429B50] border border-emerald-200"
+                                                                                    >
+                                                                                        DELIVERED
+                                                                                    </span>
+                                                                                ) : (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        data-testid={`expanded-item-mark-delivered-${it.kotItemId || it.key}`}
+                                                                                        disabled={!canDeliver}
+                                                                                        title={
+                                                                                            isDelivering
+                                                                                                ? "Updating delivery status..."
+                                                                                                : isEligibleToDeliver
+                                                                                                  ? "Mark item delivered"
+                                                                                                  : "Unavailable for delivery"
+                                                                                        }
+                                                                                        onClick={() => canDeliver && handleMarkItemServed(it)}
+                                                                                        className={`inline-flex items-center justify-center rounded-md px-2.5 py-1 text-[10px] font-bold shadow-2xs transition whitespace-nowrap ${
+                                                                                            canDeliver
+                                                                                                ? "bg-orange-500 hover:bg-orange-600 text-white cursor-pointer"
+                                                                                                : "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed"
+                                                                                        }`}
+                                                                                    >
+                                                                                        {isDelivering ? "Delivering..." : "Mark Delivered"}
+                                                                                    </button>
+                                                                                )}
+                                                                            </td>
+                                                                        )}
+                                                                    </tr>
+                                                                );
+                                                            })}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
                                     </div>
                                 );
                             })}
@@ -2479,9 +3511,8 @@ export default function Server() {
                                     key={cat}
                                     type="button"
                                     onClick={() => setActiveCategory(cat)}
-                                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition whitespace-nowrap ${
-                                        activeCategory === cat ? "bg-orange-500 text-white" : "theme-muted bg-black/5 dark:bg-white/5"
-                                    }`}
+                                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition whitespace-nowrap ${activeCategory === cat ? "bg-orange-500 text-white" : "theme-muted bg-black/5 dark:bg-white/5"
+                                        }`}
                                 >
                                     {cat}
                                 </button>
@@ -2529,20 +3560,37 @@ export default function Server() {
                                 )}
                             </div>
 
-                            {Array.isArray(selectedTable?.activeOrders) && selectedTable.activeOrders.length > 0 && (
+                            {activePlacedOrders.length > 0 && (
                                 <div className="rounded-xl border border-sky-200 dark:border-sky-900/60 bg-sky-50/50 dark:bg-sky-950/20 p-2.5 space-y-2">
                                     <div className="flex justify-between items-center text-xs font-bold text-sky-800 dark:text-sky-300">
                                         <span>Active Placed Order(s)</span>
-                                        <span className="text-[10px] bg-sky-200/80 dark:bg-sky-800 text-sky-900 dark:text-sky-100 px-1.5 py-0.2 rounded-full font-mono">
-                                            {selectedTable.activeOrders.length}
-                                        </span>
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-[10px] font-mono font-bold text-sky-700 dark:text-sky-300">
+                                                {formatMoney(placedOrdersSubtotal)}
+                                            </span>
+                                            <span className="text-[10px] bg-sky-200/80 dark:bg-sky-800 text-sky-900 dark:text-sky-100 px-1.5 py-0.2 rounded-full font-mono">
+                                                {activePlacedOrders.length}
+                                            </span>
+                                        </div>
                                     </div>
                                     <div className="space-y-1.5 max-h-[25vh] overflow-y-auto">
-                                        {selectedTable.activeOrders.map((ord) => (
+                                        {activePlacedOrders.map((ord) => (
                                             <div key={ord.id || ord.orderNo} className="text-xs bg-white dark:bg-slate-800/80 p-2 rounded-lg border border-sky-100 dark:border-sky-900/40">
-                                                <div className="flex justify-between items-center font-bold text-[11px]">
-                                                    <span className="text-slate-900 dark:text-white">#{ord.orderNo || ord.id}</span>
-                                                    <span className="text-sky-600 dark:text-sky-400 font-extrabold">{ord.status}</span>
+                                                <div className="flex justify-between items-center gap-2 font-bold text-[11px]">
+                                                    <span className="text-slate-900 dark:text-white truncate">#{ord.orderNo || ord.id}</span>
+                                                    <div className="flex items-center gap-1.5 shrink-0">
+                                                        <span className="text-sky-600 dark:text-sky-400 font-extrabold">{ord.status}</span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleOpenCancelOrder(ord)}
+                                                            disabled={cancellingOrder}
+                                                            className="inline-flex items-center gap-1 rounded-md border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-2 py-0.5 text-[10px] font-bold text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/50 transition cursor-pointer disabled:opacity-50"
+                                                            aria-label={`Cancel Order #${ord.orderNo || ord.id}`}
+                                                        >
+                                                            <XCircle className="h-3 w-3" />
+                                                            Cancel Order
+                                                        </button>
+                                                    </div>
                                                 </div>
                                                 {Array.isArray(ord.items) && ord.items.length > 0 && (
                                                     <ul className="mt-1 space-y-0.5 text-[10px] text-slate-600 dark:text-slate-300">
@@ -2556,6 +3604,30 @@ export default function Server() {
                                                         ))}
                                                     </ul>
                                                 )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                            {tableCancelledOrders.length > 0 && (
+                                <div className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50/40 dark:bg-red-950/15 p-2.5 space-y-1.5">
+                                    <div className="flex justify-between items-center text-[11px] font-bold text-red-700 dark:text-red-400">
+                                        <span>Cancelled Order(s)</span>
+                                        <span className="text-[10px] font-mono">{tableCancelledOrders.length}</span>
+                                    </div>
+                                    <div className="space-y-1 max-h-[15vh] overflow-y-auto">
+                                        {tableCancelledOrders.map((ord) => (
+                                            <div key={`cancelled-${ord.id || ord.orderNo}`} className="text-[11px] bg-white/80 dark:bg-slate-800/60 p-2 rounded-lg border border-red-100 dark:border-red-900/40 flex justify-between items-start gap-2">
+                                                <div className="min-w-0">
+                                                    <p className="font-bold text-slate-700 dark:text-slate-200 line-through">#{ord.orderNo || ord.id}</p>
+                                                    {ord.cancellationReason && (
+                                                        <p className="text-[10px] text-red-600 dark:text-red-400 truncate">Reason: {ord.cancellationReason}</p>
+                                                    )}
+                                                </div>
+                                                <span className="shrink-0 rounded-full bg-red-500/15 text-red-600 dark:text-red-400 px-2 py-0.5 text-[9px] font-extrabold">
+                                                    CANCELLED
+                                                </span>
                                             </div>
                                         ))}
                                     </div>
@@ -2593,6 +3665,12 @@ export default function Server() {
 
                         {/* Cart Footer */}
                         <div className="space-y-3 pt-3 border-t border-[color:var(--app-border)]/40">
+                            {activePlacedOrders.length > 0 && (
+                                <div className="flex justify-between items-center text-xs text-slate-600 dark:text-slate-300">
+                                    <span>Active Placed Orders Subtotal:</span>
+                                    <span className="font-mono font-bold text-slate-900 dark:text-white">{formatMoney(placedOrdersSubtotal)}</span>
+                                </div>
+                            )}
                             <div className="flex justify-between items-center text-sm font-bold">
                                 <span>Subtotal:</span>
                                 <span className="text-orange-500 font-mono text-base">{formatMoney(cartTotal)}</span>
@@ -2642,6 +3720,112 @@ export default function Server() {
                             </div>
                         </div>
                     )}
+                </div>
+            )}
+
+            {/* Cancel Order Confirmation Dialog */}
+            {cancelOrderTarget && (
+                <div
+                    className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+                    onClick={() => !cancellingOrder && setCancelOrderTarget(null)}
+                >
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="cancel-order-dialog-title"
+                        className="w-full max-w-md rounded-2xl border border-[color:var(--app-border)] bg-white dark:bg-slate-900 p-5 shadow-2xl text-slate-900 dark:text-white space-y-4"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-start justify-between gap-3">
+                            <div>
+                                <p className="text-[11px] font-bold uppercase tracking-wider text-red-500">Cancel Order</p>
+                                <h3 id="cancel-order-dialog-title" className="text-base font-bold mt-0.5">
+                                    Order #{cancelOrderTarget.orderNo || cancelOrderTarget.id}
+                                </h3>
+                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                    Table {selectedTable?.tableNo || cancelOrderTarget.tableNo || "-"} • {Array.isArray(cancelOrderTarget.items) ? cancelOrderTarget.items.length : 0} item(s)
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => !cancellingOrder && setCancelOrderTarget(null)}
+                                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                aria-label="Close cancel dialog"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+
+                        {["PREPARING", "READY", "PARTIALLY_DELIVERED"].includes(String(cancelOrderTarget.status || "").toUpperCase()) && (
+                            <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/40 p-3 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
+                                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                                <div>
+                                    <p className="font-bold">Kitchen preparation has already started ({cancelOrderTarget.status})</p>
+                                    <p className="mt-0.5 text-[11px]">
+                                        Confirming will immediately alert the kitchen and remove this order from active chef queues.
+                                    </p>
+                                </div>
+                            </div>
+                        )}
+
+                        {cancelError && (
+                            <div role="alert" className="rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-xs text-red-700 dark:text-red-300 font-medium">
+                                {cancelError}
+                            </div>
+                        )}
+
+                        <div className="space-y-2">
+                            <p className="text-xs font-bold text-slate-700 dark:text-slate-200">Select Cancellation Reason</p>
+                            <div className="grid grid-cols-2 gap-2">
+                                {["Mistakenly placed", "Customer changed order", "Duplicate order", "Other"].map((reasonOption) => {
+                                    const active = cancelReasonPreset === reasonOption;
+                                    return (
+                                        <button
+                                            key={reasonOption}
+                                            type="button"
+                                            onClick={() => setCancelReasonPreset(reasonOption)}
+                                            className={`rounded-xl border px-3 py-2 text-left text-xs font-semibold transition cursor-pointer ${
+                                                active
+                                                    ? "border-red-500 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300"
+                                                    : "border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
+                                            }`}
+                                        >
+                                            {reasonOption}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            {cancelReasonPreset === "Other" && (
+                                <input
+                                    type="text"
+                                    value={cancelCustomReason}
+                                    onChange={(e) => setCancelCustomReason(e.target.value)}
+                                    placeholder="Enter cancellation reason..."
+                                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-xs outline-none focus:border-red-500"
+                                />
+                            )}
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                            <button
+                                type="button"
+                                onClick={() => setCancelOrderTarget(null)}
+                                disabled={cancellingOrder}
+                                className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-50"
+                            >
+                                Go Back
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleConfirmCancelOrder}
+                                disabled={cancellingOrder || (cancelReasonPreset === "Other" && !cancelCustomReason.trim())}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 transition cursor-pointer disabled:opacity-50"
+                            >
+                                {cancellingOrder ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <XCircle className="h-3.5 w-3.5" />}
+                                Confirm Cancellation
+                            </button>
+                        </div>
+                    </div>
                 </div>
             )}
 

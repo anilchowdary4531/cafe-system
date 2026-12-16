@@ -42,6 +42,7 @@ export default function ServerNotificationsView({
     onUnreadCountChange,
     onBack,
     backLabel,
+    headerActions = null,
 }) {
     const handleBack = onBack || onBackToFloorPlan;
     const effectiveBackLabel = backLabel || "Floor Plan";
@@ -312,7 +313,8 @@ export default function ServerNotificationsView({
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    {headerActions}
                     <button
                         type="button"
                         onClick={() => fetchNotifications(1, true)}

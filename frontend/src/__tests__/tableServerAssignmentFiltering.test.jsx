@@ -296,7 +296,7 @@ describe("Table Server Assignment Filtering — Authoritative Designation Verifi
                 </MemoryRouter>
             );
 
-        it("renders ONLY active servers in the select dropdown inside Assign Server Modal", async () => {
+        it("renders ONLY active servers as selectable inside Assign Server Modal", async () => {
             renderOwnerTables();
 
             await waitFor(() => {
@@ -309,24 +309,22 @@ describe("Table Server Assignment Filtering — Authoritative Designation Verifi
                 expect(screen.getByText(/Assign Server to Table 2/i)).toBeInTheDocument();
             });
 
-            const selectEl = screen.getByLabelText("Select Server / Waiter");
-            expect(selectEl).toBeInTheDocument();
+            // Active servers are rendered and selectable
+            expect(screen.getByTestId("server-option-101")).not.toBeDisabled();
+            expect(screen.getByTestId("server-option-102")).not.toBeDisabled();
+            expect(screen.getByTestId("server-option-103")).not.toBeDisabled();
+            expect(screen.getByTestId("server-option-104")).not.toBeDisabled();
 
-            // Check options inside the select element
-            const optionTexts = Array.from(selectEl.options).map((opt) => opt.text);
+            // Inactive server is shown as unavailable and disabled (not selectable)
+            expect(screen.getByTestId("server-option-113")).toBeDisabled();
 
-            expect(optionTexts.some((t) => t.includes("Kamalesh"))).toBe(true);
-            expect(optionTexts.some((t) => t.includes("Sharuku"))).toBe(true);
-            expect(optionTexts.some((t) => t.includes("Ramesh"))).toBe(true);
-            expect(optionTexts.some((t) => t.includes("Anil"))).toBe(true);
-
-            expect(optionTexts.some((t) => t.includes("Cafe King Cashier"))).toBe(false);
-            expect(optionTexts.some((t) => t.includes("Cafe King Chef"))).toBe(false);
-            expect(optionTexts.some((t) => t.includes("Cafe King Manager"))).toBe(false);
-            expect(optionTexts.some((t) => t.includes("Cafe King Owner"))).toBe(false);
-            expect(optionTexts.some((t) => t.includes("Steward Dave"))).toBe(false);
-            expect(optionTexts.some((t) => t.includes("Cleaner Bob"))).toBe(false);
-            expect(optionTexts.some((t) => t.includes("Inactive Server John"))).toBe(false);
+            // Non-servers are completely excluded
+            expect(screen.queryByText("Cafe King Cashier")).not.toBeInTheDocument();
+            expect(screen.queryByText("Cafe King Chef")).not.toBeInTheDocument();
+            expect(screen.queryByText("Cafe King Manager")).not.toBeInTheDocument();
+            expect(screen.queryByText("Cafe King Owner")).not.toBeInTheDocument();
+            expect(screen.queryByText("Steward Dave")).not.toBeInTheDocument();
+            expect(screen.queryByText("Cleaner Bob")).not.toBeInTheDocument();
         });
     });
 });

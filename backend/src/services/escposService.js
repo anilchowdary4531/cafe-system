@@ -42,6 +42,8 @@ export const generateKotEscposBuffer = ({ kot, paperWidth = "80mm" } = {}) => {
     // Header: Restaurant / Station Title
     buffers.push(CMD_ALIGN_CENTER);
     buffers.push(CMD_TEXT_BOLD_ON);
+    const restaurantTitle = String(kot.restaurantName || kot.restaurant?.name || "TIFFZY").toUpperCase();
+    buffers.push(Buffer.from(`${restaurantTitle}\n`));
     buffers.push(Buffer.from(`${String(kot.stationName || "KITCHEN ORDER TICKET").toUpperCase()}\n`));
 
     // KOT Number - Large & Bold
@@ -49,6 +51,13 @@ export const generateKotEscposBuffer = ({ kot, paperWidth = "80mm" } = {}) => {
     buffers.push(Buffer.from(`${kot.kotNo || "KOT"}\n`));
     buffers.push(CMD_TEXT_NORMAL);
     buffers.push(CMD_TEXT_BOLD_OFF);
+
+    const orderNoText = kot.orderNo || kot.order?.orderNo || (kot.orderId ? `ORD-${kot.orderId}` : "");
+    if (orderNoText) {
+        buffers.push(CMD_TEXT_BOLD_ON);
+        buffers.push(Buffer.from(`ORDER: #${orderNoText}\n`));
+        buffers.push(CMD_TEXT_BOLD_OFF);
+    }
 
     if (kot.priority && kot.priority !== "NORMAL") {
         buffers.push(CMD_TEXT_BOLD_ON);
@@ -72,12 +81,18 @@ export const generateKotEscposBuffer = ({ kot, paperWidth = "80mm" } = {}) => {
     // Metadata: Table, Waiter, Date/Time
     const tableText = kot.tableNo ? `TABLE: ${kot.tableNo}` : "TAKEAWAY / COUNTER";
     const waiterText = kot.waiterName ? `WAITER: ${kot.waiterName}` : "STAFF";
-    const timeText = new Date(kot.createdAt || Date.now()).toLocaleTimeString("en-IN", {
+    const createdDate = new Date(kot.createdAt || Date.now());
+    const dateTimeText = createdDate.toLocaleString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
         hour: "2-digit",
         minute: "2-digit",
+        hour12: true,
     });
 
-    buffers.push(Buffer.from(formatRow(tableText, timeText, maxCols)));
+    buffers.push(Buffer.from(formatRow(tableText, `KOT#${kot.id || ""}`, maxCols)));
+    buffers.push(Buffer.from(`${dateTimeText}\n`));
     buffers.push(Buffer.from(`${waiterText}\n`));
     buffers.push(Buffer.from(divider));
 
@@ -90,8 +105,9 @@ export const generateKotEscposBuffer = ({ kot, paperWidth = "80mm" } = {}) => {
     const items = Array.isArray(kot.items) ? kot.items : [];
     for (const item of items) {
         const qtyStr = `x${item.qty}`;
+        const itemLabel = item.id ? `${item.itemName} [#${item.id}]` : item.itemName;
         buffers.push(CMD_TEXT_BOLD_ON);
-        buffers.push(Buffer.from(formatRow(item.itemName, qtyStr, maxCols)));
+        buffers.push(Buffer.from(formatRow(itemLabel, qtyStr, maxCols)));
         buffers.push(CMD_TEXT_BOLD_OFF);
 
         if (item.variantName) {

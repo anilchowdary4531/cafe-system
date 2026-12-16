@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import defaultPrisma from "../prisma.js";
-import { buildReadableOrderNo, createOrderByStaff, updateOrderStatus } from "../services/orderService.js";
+import { buildReadableOrderNo, createOrderByStaff, updateOrderStatus, cancelOrder } from "../services/orderService.js";
 import { resolveRestaurantBillingConfig } from "../services/billingService.js";
 import { buildUploadController } from "../controllers/uploadController.js";
 import { deleteAssetByKey, uploadRestaurantAsset } from "../services/storageService.js";
@@ -51,10 +51,12 @@ import {
   getKots,
   getPrinters,
   getReadyItemsController,
+  getKitchenServiceQueueController,
   getStations,
   getWorkloadMetrics,
   testPrinter,
   triggerReprint,
+  getPrintLogs,
   updateItemStatus as updateKotItemStatusController,
   updatePrinter,
   updatePriority as updateKotPriorityController,
@@ -69,6 +71,7 @@ import {
   bulkAssignItemsController,
   assignKotController,
   reassignItemController,
+  unassignItemController,
   getChefAssignedItemsController,
   selfPickItemController,
   selfPickKotController,
@@ -93,6 +96,12 @@ import {
 import { getAuditLogs, logAuditEvent } from "../services/auditLogService.js";
 import { approveCancellation, approveDiscount, approveReprint } from "../controllers/managerApprovalController.js";
 import { completeSessionAndReleaseTable } from "../services/tableSessionService.js";
+import {
+  evaluateAndTriggerOccupancyAlerts,
+  computeSessionOccupancyState,
+  acknowledgeTableOccupancyAlert,
+  resolveTableOccupancyAlertOnClear,
+} from "../services/tableOccupancyAlertService.js";
 import { createAndDispatchNotification } from "../services/notificationService.js";
 import { NOTIFICATION_TYPES, RECIPIENT_TYPES } from "../constants/notificationTypes.js";
 
@@ -394,6 +403,19 @@ export default async function ownerRoutes(app, deps = {}) {
           items: true,
           customer: true,
           statusEvents: { orderBy: { createdAt: "asc" } },
+          kots: {
+            select: {
+              id: true,
+              kotNo: true,
+              status: true,
+              printed: true,
+              printStatus: true,
+              printedAt: true,
+              stationName: true,
+              cancelledAt: true,
+              cancellationReason: true,
+            },
+          },
         },
         orderBy: { createdAt: "desc" },
       });
@@ -473,16 +495,31 @@ export default async function ownerRoutes(app, deps = {}) {
           }
         }
         if (staff) {
-          staff.to(`restaurant_${restaurantId}`).emit("new_order", order);
           staff.to(`restaurant:${restaurantId}`).emit("new_order", order);
-          staff.to(`restaurant_${restaurantId}`).emit("order_created", { order, source: order.orderSource || "POS" });
-          staff.to(`restaurant:${restaurantId}`).emit("order_created", { order, source: order.orderSource || "POS" });
-          staff.to(`restaurant_${restaurantId}`).emit("order:created", { order, source: order.orderSource || "POS" });
           staff.to(`restaurant:${restaurantId}`).emit("order:created", { order, source: order.orderSource || "POS" });
+          if (Array.isArray(order.kots)) {
+            for (const kot of order.kots) {
+              const enrichedKot = {
+                ...kot,
+                tableId: kot.tableId || orderTableId || null,
+                section: kot.section || order.tableSession?.table?.section || null,
+                order: kot.order || {
+                  id: order.id,
+                  orderNo: order.orderNo,
+                  orderSource: order.orderSource,
+                  fulfillment: order.fulfillment,
+                  tableNo: order.tableNo,
+                  notes: order.notes,
+                },
+              };
+              staff.to(`restaurant:${restaurantId}`).emit("kot:created", enrichedKot);
+              if (io) {
+                io.to(`restaurant:${restaurantId}`).emit("kot:created", enrichedKot);
+              }
+            }
+          }
           if (orderTableId || order.tableNo) {
-            staff.to(`restaurant_${restaurantId}`).emit("table:updated", tableUpdatePayload);
             staff.to(`restaurant:${restaurantId}`).emit("table:updated", tableUpdatePayload);
-            staff.to(`restaurant_${restaurantId}`).emit("table:session_updated", sessionUpdatePayload);
             staff.to(`restaurant:${restaurantId}`).emit("table:session_updated", sessionUpdatePayload);
           }
         }
@@ -920,6 +957,13 @@ export default async function ownerRoutes(app, deps = {}) {
         (pendingCleaningTasks || []).map((t) => Number(t.tableId)).filter(Boolean)
       );
 
+      await evaluateAndTriggerOccupancyAlerts({
+        prisma,
+        realtime,
+        restaurantId,
+        activeSessions,
+      });
+
       // Authoritative mapping of tables by primary key and exact tableNo
       const tablesById = new Map();
       const tableIdsByExactNo = new Map();
@@ -1143,16 +1187,26 @@ export default async function ownerRoutes(app, deps = {}) {
 
           const resolveCanonicalActiveOrderStatus = (orders, fallbackLatest) => {
             if (Array.isArray(orders) && orders.length > 0) {
-              if (orders.some((o) => o.status === "READY")) return "READY";
-              if (orders.some((o) => o.status === "PREPARING")) return "PREPARING";
-              if (orders.some((o) => o.status === "ACCEPTED")) return "ACCEPTED";
-              if (orders.some((o) => o.status === "PLACED")) return "PLACED";
-              
-              const allDelivered = orders.every((o) => ["DELIVERED", "SERVED", "COMPLETED", "PAYMENT_PENDING"].includes(String(o.status || "").toUpperCase()));
-              if (allDelivered) {
-                const anyUnpaid = orders.some((o) => !["PAID", "SUCCESS"].includes(String(o.paymentStatus || "").toUpperCase()));
-                if (anyUnpaid) return "DELIVERED";
-                return "PAID";
+              const nonCancelled = orders.filter((o) => String(o.status || "").toUpperCase() !== "CANCELLED");
+              if (nonCancelled.length > 0) {
+                const isOrderDelivered = (o) => ["DELIVERED", "SERVED", "COMPLETED", "PAYMENT_PENDING"].includes(String(o.status || "").toUpperCase());
+                const someDelivered = nonCancelled.some(isOrderDelivered);
+                const somePending = nonCancelled.some((o) => !isOrderDelivered(o));
+
+                if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "PARTIALLY_DELIVERED") || (someDelivered && somePending)) {
+                  return "PARTIALLY_DELIVERED";
+                }
+                if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "READY")) return "READY";
+                if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "PREPARING")) return "PREPARING";
+                if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "ACCEPTED")) return "ACCEPTED";
+                if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "PLACED")) return "PLACED";
+
+                const allDelivered = nonCancelled.every(isOrderDelivered);
+                if (allDelivered) {
+                  const anyUnpaid = nonCancelled.some((o) => !["PAID", "SUCCESS"].includes(String(o.paymentStatus || "").toUpperCase()));
+                  if (anyUnpaid) return "DELIVERED";
+                  return "PAID";
+                }
               }
               return orders[orders.length - 1]?.status || null;
             }
@@ -1247,6 +1301,7 @@ export default async function ownerRoutes(app, deps = {}) {
 
           const resolvedWaiterId = activeSession?.waiterId || table.assignedWaiterId || null;
           const resolvedWaiterName = activeSession?.waiterName || table.assignedWaiterName || null;
+          const occState = computeSessionOccupancyState(activeSession);
 
           return {
             id: table.id,
@@ -1290,6 +1345,7 @@ export default async function ownerRoutes(app, deps = {}) {
             paymentStatus: (activeOrderStatus === "DELIVERED" || activeOrderStatus === "PAYMENT_PENDING") ? "PENDING" : null,
             session: activeSession ? {
               id: activeSession.id,
+              tableId: activeSession.tableId,
               status: activeSession.status,
               guestCount: activeSession.guestCount,
               waiterId: activeSession.waiterId,
@@ -1297,9 +1353,20 @@ export default async function ownerRoutes(app, deps = {}) {
               subtotal: activeSession.subtotal,
               total: activeSession.total,
               openedAt: activeSession.openedAt,
+              occupancyAlertTriggeredAt: occState.occupancyAlertTriggeredAt,
+              occupancyAlertAcknowledgedAt: occState.occupancyAlertAcknowledgedAt,
+              occupancyAlertAcknowledgedBy: occState.occupancyAlertAcknowledgedBy,
+              occupancyAlertStatus: occState.occupancyAlertStatus,
+              occupancyAlertAction: occState.occupancyAlertAction,
+              occupancyAlertActionByUserId: occState.occupancyAlertActionByUserId,
+              occupancyAlertId: occState.occupancyAlertId,
+              occupancyAlertActive: occState.isAlertActive,
+              isLongOccupancy: occState.isLongOccupancy,
+              elapsedMinutes: occState.elapsedMinutes,
             } : null,
             activeSession: activeSession ? {
               id: activeSession.id,
+              tableId: activeSession.tableId,
               status: activeSession.status,
               guestCount: activeSession.guestCount,
               waiterId: activeSession.waiterId,
@@ -1307,7 +1374,24 @@ export default async function ownerRoutes(app, deps = {}) {
               subtotal: activeSession.subtotal,
               total: activeSession.total,
               openedAt: activeSession.openedAt,
+              occupancyAlertTriggeredAt: occState.occupancyAlertTriggeredAt,
+              occupancyAlertAcknowledgedAt: occState.occupancyAlertAcknowledgedAt,
+              occupancyAlertAcknowledgedBy: occState.occupancyAlertAcknowledgedBy,
+              occupancyAlertStatus: occState.occupancyAlertStatus,
+              occupancyAlertAction: occState.occupancyAlertAction,
+              occupancyAlertActionByUserId: occState.occupancyAlertActionByUserId,
+              occupancyAlertId: occState.occupancyAlertId,
+              occupancyAlertActive: occState.isAlertActive,
+              isLongOccupancy: occState.isLongOccupancy,
+              elapsedMinutes: occState.elapsedMinutes,
             } : null,
+            occupancyAlertActive: occState.isAlertActive,
+            isLongOccupancy: occState.isLongOccupancy,
+            occupancyAlertTriggeredAt: occState.occupancyAlertTriggeredAt,
+            occupancyAlertAcknowledgedAt: occState.occupancyAlertAcknowledgedAt,
+            occupancyAlertStatus: occState.occupancyAlertStatus,
+            occupancyAlertAction: occState.occupancyAlertAction,
+            occupancyAlertId: occState.occupancyAlertId,
             total: tableActiveOrders.reduce((sum, o) => sum + Number(o.total || 0), 0) || Number(activeSession?.total || 0),
             payableAmount: tableActiveOrders.reduce((sum, o) => sum + Number(o.total || 0), 0) || Number(activeSession?.total || 0),
             lastOrderStatus: latestOrder?.status || null,
@@ -1688,6 +1772,17 @@ export default async function ownerRoutes(app, deps = {}) {
         return updated;
       });
 
+      if (activeSession?.id) {
+        await resolveTableOccupancyAlertOnClear({
+          prisma,
+          realtime,
+          restaurantId: effectiveRid,
+          sessionIds: [activeSession.id],
+          actorUserId: performedByUserId ? Number(performedByUserId) : (req.user?.id || null),
+          actorName: performedByName || req.user?.name || req.user?.email || "Owner",
+        }).catch(() => {});
+      }
+
       if (realtime?.io || realtime?.staff) {
         const nowTimestamp = Date.now();
         const nowIso = new Date(nowTimestamp).toISOString();
@@ -1761,6 +1856,52 @@ export default async function ownerRoutes(app, deps = {}) {
   };
   app.post("/owner/:restaurantId/tables/:tableId/clear", handleClearTable);
   app.post("/api/owner/:restaurantId/tables/:tableId/clear", handleClearTable);
+
+  const handleAcknowledgeOccupancyAlert = async (req, reply) => {
+    try {
+      const actor = await requireOwnerManagementActor(req, reply);
+      if (!actor) return;
+
+      const restaurantId = Number(req.params.restaurantId);
+      const tableId = Number(req.params.tableId);
+      const sessionId = req.body?.sessionId ? Number(req.body.sessionId) : null;
+      const actorName = req.body?.actorName || actor?.userName || actor?.name || req.user?.name || req.user?.email || "Owner";
+      const action = req.body?.action || "CONTINUE_TABLE";
+
+      if (!restaurantId || (!tableId && !sessionId)) {
+        return reply.code(400).send({ success: false, message: "restaurantId and tableId or sessionId are required" });
+      }
+
+      const result = await acknowledgeTableOccupancyAlert({
+        prisma,
+        realtime,
+        restaurantId,
+        tableId,
+        sessionId,
+        actorUserId: actor?.userId || actor?.id || req.user?.id || null,
+        actorName,
+        action,
+      });
+
+      if (!result.ok) {
+        return reply.code(result.statusCode || 404).send({ success: false, message: result.message });
+      }
+
+      return reply.send({
+        success: true,
+        session: result.session,
+        occupancyAlertAcknowledgedAt: result.session.occupancyAlertAcknowledgedAt,
+        occupancyAlertStatus: result.session.occupancyAlertStatus,
+        occupancyAlertAction: result.session.occupancyAlertAction,
+        occupancyAlertId: result.session.occupancyAlertId,
+      });
+    } catch (err) {
+      console.error("[OccupancyAlert] Acknowledge failed:", err);
+      return reply.code(500).send({ success: false, message: err.message || "Failed to acknowledge occupancy alert" });
+    }
+  };
+  app.post("/owner/:restaurantId/tables/:tableId/occupancy-alert/acknowledge", handleAcknowledgeOccupancyAlert);
+  app.post("/api/owner/:restaurantId/tables/:tableId/occupancy-alert/acknowledge", handleAcknowledgeOccupancyAlert);
 
   // Table Operation Audit Logs Endpoint
   app.get("/owner/:restaurantId/table-operation-logs", async (req, reply) => {
@@ -2127,7 +2268,7 @@ export default async function ownerRoutes(app, deps = {}) {
         }),
         prisma.menuItem.findMany({
           where: { restaurantId },
-          select: { id: true, name: true, category: true, isAvailable: true, price: true },
+          select: { id: true, name: true, category: true, isAvailable: true, price: true, image: true },
         }).catch(() => []),
         prisma.diningTable.findMany({
           where: { restaurantId },
@@ -2213,12 +2354,34 @@ export default async function ownerRoutes(app, deps = {}) {
       });
 
       const itemMap = new Map();
+      const seenOrderItemIds = new Set();
       const categoryMap = new Map();
       const tableMap = new Map();
       const customerSpendMap = new Map();
       const staffMap = new Map();
       const staffUserMap = new Map(staffUsers.map((u) => [u.id, u]));
       const menuById = new Map(menuItems.map((m) => [m.id, m]));
+      const menuByName = new Map(
+        menuItems
+          .filter((m) => m.name)
+          .map((m) => [String(m.name).trim().toLowerCase(), m])
+      );
+      const resolveMenuImage = (rawImage) => {
+        if (!rawImage || typeof rawImage !== "string") return null;
+        const trimmed = rawImage.trim();
+        if (!trimmed) return null;
+        if (trimmed.startsWith("[")) {
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (Array.isArray(parsed) && typeof parsed[0] === "string" && parsed[0].trim()) {
+              return parsed[0].trim();
+            }
+          } catch {
+            return null;
+          }
+        }
+        return trimmed;
+      };
 
       for (const order of orders) {
         const orderStatus = String(order.status || "PLACED").toUpperCase();
@@ -2326,22 +2489,48 @@ export default async function ownerRoutes(app, deps = {}) {
           staffMap.set(staffId, staffAgg);
         }
 
-        // Items breakdown
-        for (const item of order.items || []) {
-          const itemName = item.itemName || "Unknown Item";
-          const qty = Number(item.qty || 0);
-          const revenue = Number(item.total || 0);
-          const itemAgg = itemMap.get(itemName) || { name: itemName, qty: 0, revenue: 0, price: Number(item.price || 0) };
-          itemAgg.qty += qty;
-          itemAgg.revenue += revenue;
-          itemMap.set(itemName, itemAgg);
+        // Items breakdown (exclude cancelled/refunded/rejected/void orders and cancelled items)
+        const isCancelledOrRefundedOrder = ["CANCELLED", "REFUNDED", "REJECTED", "VOID"].includes(orderStatus);
+        if (!isCancelledOrRefundedOrder) {
+          for (const item of order.items || []) {
+            if (item.id != null) {
+              if (seenOrderItemIds.has(item.id)) continue;
+              seenOrderItemIds.add(item.id);
+            }
+            if (String(item.status || "").toUpperCase() === "CANCELLED") continue;
+            const qty = Number(item.qty ?? item.quantity ?? 0);
+            if (!Number.isFinite(qty) || qty <= 0) continue;
 
-          const categoryFromMenu = item.menuItemId ? menuById.get(item.menuItemId)?.category : null;
-          const categoryName = categoryFromMenu || "Uncategorized";
-          const categoryAgg = categoryMap.get(categoryName) || { name: categoryName, qty: 0, revenue: 0 };
-          categoryAgg.qty += qty;
-          categoryAgg.revenue += revenue;
-          categoryMap.set(categoryName, categoryAgg);
+            const rawItemName = String(item.itemName || "").trim();
+            const menuMeta = (item.menuItemId ? menuById.get(item.menuItemId) : null)
+              || (rawItemName ? menuByName.get(rawItemName.toLowerCase()) : null);
+            const itemName = String(
+              rawItemName || menuMeta?.name || (item.menuItemId ? `Item #${item.menuItemId}` : "Unknown Item")
+            ).trim() || "Unknown Item";
+            const unitPrice = Number(item.price ?? menuMeta?.price ?? 0);
+            const rawTotal = item.total != null ? Number(item.total) : unitPrice * qty;
+            const revenue = Number.isFinite(rawTotal) ? rawTotal : 0;
+
+            const resolvedMenuId = menuMeta?.id ?? item.menuItemId ?? null;
+            const itemKey = resolvedMenuId ? `menu:${resolvedMenuId}` : `name:${itemName.toLowerCase()}`;
+            const itemAgg = itemMap.get(itemKey) || {
+              menuItemId: resolvedMenuId,
+              name: menuMeta?.name || itemName,
+              image: resolveMenuImage(menuMeta?.image),
+              qty: 0,
+              revenue: 0,
+              price: Number.isFinite(unitPrice) ? unitPrice : 0,
+            };
+            itemAgg.qty += qty;
+            itemAgg.revenue = +(itemAgg.revenue + revenue).toFixed(2);
+            itemMap.set(itemKey, itemAgg);
+
+            const categoryName = menuMeta?.category || "Uncategorized";
+            const categoryAgg = categoryMap.get(categoryName) || { name: categoryName, qty: 0, revenue: 0 };
+            categoryAgg.qty += qty;
+            categoryAgg.revenue = +(categoryAgg.revenue + revenue).toFixed(2);
+            categoryMap.set(categoryName, categoryAgg);
+          }
         }
       }
 
@@ -2483,8 +2672,15 @@ export default async function ownerRoutes(app, deps = {}) {
       const totalPaymentsEvaluated = successfulPaymentsCount + failedPaymentsCount;
       const paymentSuccessRatePct = totalPaymentsEvaluated > 0 ? +((successfulPaymentsCount / totalPaymentsEvaluated) * 100).toFixed(1) : (totalOrders > 0 ? 100 : 0);
 
-      const topProductsList = Array.from(itemMap.values()).sort((a, b) => b.qty - a.qty);
-      const bottomProductsList = Array.from(itemMap.values()).sort((a, b) => a.qty - b.qty).slice(0, 5);
+      const allMenuSales = Array.from(itemMap.values());
+      const topProductsList = [...allMenuSales].sort((a, b) => (b.qty - a.qty) || (b.revenue - a.revenue) || a.name.localeCompare(b.name));
+      const bottomProductsList = [...allMenuSales].sort((a, b) => (a.qty - b.qty) || (a.revenue - b.revenue) || a.name.localeCompare(b.name)).slice(0, 5);
+      const sortedCategories = Array.from(categoryMap.values()).sort((a, b) => (b.revenue - a.revenue) || (b.qty - a.qty));
+      const totalCategoryRevenue = sortedCategories.reduce((sum, c) => sum + Number(c.revenue || 0), 0);
+      const categoriesList = sortedCategories.map((c) => ({
+        ...c,
+        contributionPct: totalCategoryRevenue > 0 ? +((Number(c.revenue || 0) / totalCategoryRevenue) * 100).toFixed(1) : 0,
+      }));
 
       // Customer stats
       const newCustomersCount = customers.filter((c) => {
@@ -2642,7 +2838,7 @@ export default async function ownerRoutes(app, deps = {}) {
           timeseries,
           topItems: topProductsList.slice(0, 10),
           bottomItems: bottomProductsList,
-          categories: Array.from(categoryMap.values()).sort((a, b) => b.revenue - a.revenue),
+          categories: categoriesList,
           tableHeatmap: Array.from(tableMap.values()).sort((a, b) => b.orders - a.orders).slice(0, 10),
         },
         notAvailable: {
@@ -3849,12 +4045,15 @@ export default async function ownerRoutes(app, deps = {}) {
         actor,
         orderId,
         nextStatus: req.body?.status,
-        notes: req.body?.notes,
+        notes: req.body?.notes || req.body?.reason,
         changedByName: req.body?.changedByName,
-        realtime: { io, staff },
+        realtime: realtime?.io ? realtime : { io, staff },
+        req,
       });
 
-      realtime?.emitOrderUpdated?.(updated);
+      if (!updated?.alreadyCancelled) {
+        realtime?.emitOrderUpdated?.(updated);
+      }
 
       if (req.body?.status === "DELIVERED") {
         const staff = req.server?.staff || realtime?.staff;
@@ -3931,17 +4130,82 @@ export default async function ownerRoutes(app, deps = {}) {
         }
       }
 
-      return { message: "Order status updated", order: updated };
+      return {
+        message: updated?.alreadyCancelled ? "Order already cancelled" : "Order status updated",
+        order: updated,
+        alreadyCancelled: Boolean(updated?.alreadyCancelled),
+      };
     } catch (err) {
       console.log(err);
       const code = err?.code || "";
-      if (code === "invalid_order_id" || code === "status_not_allowed") return reply.code(400).send({ message: "Invalid request" });
+      if (code === "invalid_order_id" || code === "cancellation_reason_required") return reply.code(400).send({ message: "Invalid request" });
+      if (code === "status_not_allowed") return reply.code(403).send({ message: "Not permitted to perform this order status change" });
       if (code === "order_not_found") return reply.code(404).send({ message: "Order not found" });
       if (code === "restaurant_access_denied") return reply.code(403).send({ message: "Forbidden" });
       if (code === "order_cancelled") return reply.code(409).send({ message: "Order already cancelled" });
       return reply.code(500).send({ message: "Failed to update order status" });
     }
   });
+
+  const handleCancelOwnerOrder = async (req, reply) => {
+    try {
+      const restaurantId = Number(req.params.restaurantId);
+      const orderId = Number(req.params.orderId);
+      if (!restaurantId || !orderId) return reply.code(400).send({ message: "Invalid id values" });
+
+      const actor =
+        req.staffActor ||
+        (await requireStaffJwt(req, reply, {
+          prisma,
+          allowedRoles: STAFF_ALLOWED_ROLES,
+          matchRestaurantParam: "restaurantId",
+        }));
+      if (!actor) return;
+
+      if (actor?.restaurantId && Number(actor.restaurantId) !== restaurantId && String(actor.role || "").toUpperCase() !== "SUPER_ADMIN") {
+        return reply.code(403).send({ message: "Forbidden" });
+      }
+
+      const reason = req.body?.reason || req.body?.cancellationReason || req.body?.notes || "";
+      const io = req.server?.io || realtime?.io;
+      const staff = req.server?.staff || realtime?.staff;
+      const rt = realtime?.io ? realtime : { io, staff };
+
+      const updated = await cancelOrder({
+        prisma,
+        actor,
+        orderId,
+        reason,
+        changedByName: req.body?.changedByName || actor?.userName || actor?.name,
+        realtime: rt,
+        req,
+      });
+
+      return {
+        success: true,
+        alreadyCancelled: Boolean(updated?.alreadyCancelled),
+        message: updated?.alreadyCancelled ? "Order already cancelled" : "Order cancelled successfully",
+        order: updated,
+      };
+    } catch (err) {
+      console.log(err);
+      const code = err?.code || "";
+      if (code === "invalid_order_id" || code === "cancellation_reason_required") {
+        return reply.code(400).send({ message: code === "cancellation_reason_required" ? "Cancellation reason is required" : "Invalid request" });
+      }
+      if (code === "status_not_allowed" || code === "restaurant_access_denied") {
+        return reply.code(403).send({ message: "Not permitted to cancel this order" });
+      }
+      if (code === "order_not_found") return reply.code(404).send({ message: "Order not found" });
+      return reply.code(500).send({
+        message: err?.message ? `Failed to cancel order: ${err.message}` : "Failed to cancel order",
+        code: code || undefined,
+      });
+    }
+  };
+
+  app.post("/owner/:restaurantId/orders/:orderId/cancel", handleCancelOwnerOrder);
+  app.post("/api/owner/:restaurantId/orders/:orderId/cancel", handleCancelOwnerOrder);
 
   const fetchAuthoritativeTableOrders = async ({ prisma, restaurantId, tableParam, requestedTableId }) => {
     const activeStatuses = ["PLACED", "ACCEPTED", "PREPARING", "READY"];
@@ -4167,6 +4431,22 @@ export default async function ownerRoutes(app, deps = {}) {
             },
           });
 
+          // Ensure any remaining non-cancelled KOTs/items for this settled order are marked SERVED with delivery audit fields
+          const settledNow = new Date();
+          await tx.kitchenOrderTicket.updateMany({
+            where: { orderId: order.id, status: { notIn: ["CANCELLED", "SERVED", "DELIVERED"] } },
+            data: { status: "SERVED" },
+          });
+          await tx.kitchenOrderTicketItem.updateMany({
+            where: { kot: { orderId: order.id }, status: { notIn: ["CANCELLED", "SERVED", "DELIVERED"] } },
+            data: {
+              status: "SERVED",
+              deliveredAt: settledNow,
+              deliveredByUserId: actor?.userId || null,
+              deliveredByName: changedByName || actor?.name || "Owner/Staff",
+            },
+          });
+
           // Create or update Payment record
           const existingPayment = await tx.payment.findFirst({
             where: { orderId: order.id },
@@ -4309,6 +4589,8 @@ export default async function ownerRoutes(app, deps = {}) {
   app.put("/owner/:restaurantId/kot/:kotId/priority", updateKotPriorityController);
   app.post("/owner/:restaurantId/kots/:kotId/reprint", triggerReprint);
   app.post("/owner/:restaurantId/kot/:kotId/reprint", triggerReprint);
+  app.get("/owner/:restaurantId/kitchen/print-logs", getPrintLogs);
+  app.get("/api/owner/:restaurantId/kitchen/print-logs", getPrintLogs);
   app.post("/owner/:restaurantId/kots/:kotId/cancel", updateKotStatusController);
   app.post("/owner/:restaurantId/kot/:kotId/cancel", updateKotStatusController);
 
@@ -4399,6 +4681,8 @@ export default async function ownerRoutes(app, deps = {}) {
   app.post("/api/owner/:restaurantId/kitchen/kots/:kotId/assign", assignKotController);
   app.post("/owner/:restaurantId/kitchen/items/:itemId/reassign", reassignItemController);
   app.post("/api/owner/:restaurantId/kitchen/items/:itemId/reassign", reassignItemController);
+  app.post("/owner/:restaurantId/kitchen/items/:itemId/unassign", unassignItemController);
+  app.post("/api/owner/:restaurantId/kitchen/items/:itemId/unassign", unassignItemController);
 
   app.post("/owner/:restaurantId/kitchen/items/:itemId/self-pick", selfPickItemController);
   app.post("/api/owner/:restaurantId/kitchen/items/:itemId/self-pick", selfPickItemController);
@@ -4412,6 +4696,11 @@ export default async function ownerRoutes(app, deps = {}) {
   app.get("/owner/:restaurantId/kitchen/ready-items", getReadyItemsController);
   app.get("/api/owner/:restaurantId/kitchen/ready-items", getReadyItemsController);
   app.get("/api/v1/kitchen/ready-items", getReadyItemsController);
+
+  // Full Kitchen Service Queue (Ready, Out for Service, Recently Delivered, All)
+  app.get("/owner/:restaurantId/kitchen/service-queue", getKitchenServiceQueueController);
+  app.get("/api/owner/:restaurantId/kitchen/service-queue", getKitchenServiceQueueController);
+  app.get("/api/v1/kitchen/service-queue", getKitchenServiceQueueController);
 
   // ==========================================
   // FEATURE 20 — STAFF MANAGEMENT, WAITER WORKSPACE, RBAC & MANAGER APPROVALS

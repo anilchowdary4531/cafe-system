@@ -16,6 +16,20 @@ export const SUPPLY_STAFF_ALLOWED_ROLES = [
 
 export const SUPPLY_MANAGEMENT_ROLES = ["OWNER", "MANAGER", "SUPER_ADMIN"];
 
+const SENIOR_CHEF_DESIGNATION_TOKENS = [
+    "SENIOR CHEF",
+    "HEAD CHEF",
+    "EXECUTIVE CHEF",
+    "KITCHEN LEAD",
+];
+
+export function isSeniorChefActor(actor) {
+    const role = String(actor?.role || "").toUpperCase();
+    if (role !== "CHEF") return false;
+    const designation = String(actor?.designation || "").toUpperCase();
+    return SENIOR_CHEF_DESIGNATION_TOKENS.some((token) => designation.includes(token));
+}
+
 function parsePermissions(rawPermissions) {
     if (!rawPermissions) return {};
     if (typeof rawPermissions === "string") {
@@ -66,7 +80,7 @@ export function resolveSupplyRestaurantScope(req, reply, actor) {
     return actorRid;
 }
 
-export function requireSupplyActor({ requiredModules = ["supply"] } = {}) {
+export function requireSupplyActor({ requiredModules = ["supply"], allowSeniorChef = false } = {}) {
     const modulesToCheck = Array.isArray(requiredModules) ? requiredModules : [requiredModules];
 
     return async function supplyActorPreHandler(req, reply) {
@@ -78,7 +92,8 @@ export function requireSupplyActor({ requiredModules = ["supply"] } = {}) {
         if (!actor) return reply;
 
         const role = String(actor.role || "").toUpperCase();
-        if (!SUPPLY_MANAGEMENT_ROLES.includes(role)) {
+        const seniorChefAllowed = allowSeniorChef && isSeniorChefActor(actor);
+        if (!SUPPLY_MANAGEMENT_ROLES.includes(role) && !seniorChefAllowed) {
             let permissions = {};
             if (actor.userId && typeof prisma?.staffAccess?.findUnique === "function") {
                 const accessRow = await prisma.staffAccess.findUnique({
