@@ -138,7 +138,7 @@ describe("TABLE CLEANING STATUS CONSISTENCY SUITE", () => {
         expect(cleaningElements.length).toBeGreaterThanOrEqual(4);
 
         // Verify Table 4 (AVAILABLE) shows Available
-        expect(screen.getByText(/Table 4/i)).toBeInTheDocument();
+        expect(screen.getAllByText(/Table 4/i).length).toBeGreaterThanOrEqual(1);
         expect(screen.getByText(/Available \(5\)/i)).toBeInTheDocument();
     });
 

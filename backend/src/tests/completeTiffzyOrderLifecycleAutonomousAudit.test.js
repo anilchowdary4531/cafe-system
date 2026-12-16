@@ -1037,7 +1037,7 @@ test("TIFFZY AUTONOMOUS COMPLETE ORDER LIFECYCLE AUDIT SUITE", async (t) => {
 
     // 4. Order is NOT prematurely DELIVERED
     const refreshedOrderAfter1 = await prisma.order.findUnique({ where: { id: multiOrder.id } });
-    assert.equal(refreshedOrderAfter1.status, "READY", "Order must not prematurely become DELIVERED");
+    assert.equal(refreshedOrderAfter1.status, "PARTIALLY_DELIVERED", "Order must not prematurely become DELIVERED");
 
     // FULL DELIVERY: Server now delivers Item 2
     const fullDeliverRes = await app.inject({

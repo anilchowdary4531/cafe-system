@@ -259,21 +259,18 @@ describe("Comprehensive Staff Stations Responsive Design Matrix", () => {
             const { container } = renderWithProviders(<Server />, "/server");
 
             await waitFor(() => {
-                expect(screen.getByText("Server Station")).toBeInTheDocument();
+                expect(screen.getByTestId("server-active-service-nav-btn")).toBeInTheDocument();
             });
 
-            // Desktop meal shifts must be hidden lg:flex
-            const desktopShifts = container.querySelector(".hidden.lg\\:flex");
-            expect(desktopShifts).toBeInTheDocument();
-
-            // Mobile/tablet sub-bar must be lg:hidden
-            const mobileSubBar = container.querySelector(".lg\\:hidden.border-b");
-            expect(mobileSubBar).toBeInTheDocument();
+            // Collapsible meal period selector button is responsive in header
+            const mealPeriodBtn = screen.getByTestId("meal-period-selector-trigger");
+            expect(mealPeriodBtn).toBeInTheDocument();
+            expect(mealPeriodBtn.className).toContain("min-h-[36px]");
 
             // Server action buttons in header must meet touch target sizes
-            const settingsBtn = container.querySelector("button[title='Settings']");
-            expect(settingsBtn).toBeInTheDocument();
-            expect(settingsBtn.className).toContain("min-h-[36px]");
+            const profileBtn = screen.getByTestId("server-profile-btn");
+            expect(profileBtn).toBeInTheDocument();
+            expect(profileBtn.className).toContain("min-h-[36px]");
         });
     });
 

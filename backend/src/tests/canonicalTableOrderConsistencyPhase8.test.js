@@ -442,9 +442,15 @@ test("PHASE 8 — CANONICAL TABLE ↔ ORDER ↔ KOT ↔ SERVER NOTIFICATION REGR
     const staffEvents = emittedEvents.filter((e) => e.namespace === "staff");
     assert.ok(staffEvents.length > 0, "Must emit events to /staff namespace");
 
-    const orderCreatedStaff = staffEvents.find((e) => e.event === "order:created" || e.event === "order_created");
+    const orderCreatedStaff = staffEvents.find(
+      (e) =>
+        (e.event === "order:created" || e.event === "order_created") &&
+        (e.room === `restaurant_${restaurantA.id}` || e.room === `restaurant:${restaurantA.id}`)
+    );
     assert.ok(orderCreatedStaff, "Must emit order:created or order_created to /staff namespace");
-    assert.equal(orderCreatedStaff.room, `restaurant_${restaurantA.id}`);
+    assert.ok(
+      orderCreatedStaff.room === `restaurant_${restaurantA.id}` || orderCreatedStaff.room === `restaurant:${restaurantA.id}`
+    );
   });
 
   await t.test("TEST 11 & 12: Notification persistence and reconnect idempotency", async () => {

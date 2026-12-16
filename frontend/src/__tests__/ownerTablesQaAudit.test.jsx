@@ -532,8 +532,10 @@ describe("Tiffzy Owner Panel — COMPLETE QA AUDIT TEST SUITE", () => {
             await waitFor(() => {
                 expect(screen.getByText("1 active")).toBeInTheDocument();
                 expect(screen.getByText("View all")).toBeInTheDocument();
-                expect(screen.getByText("ORD-1001")).toBeInTheDocument();
             });
+            const groupEl = document.querySelector("[data-testid^='live-order-group-'] button");
+            if (groupEl) fireEvent.click(groupEl);
+            expect(await screen.findByText(/ORD-1001/)).toBeInTheDocument();
 
             const viewAllBtn = screen.getByText("View all");
             expect(viewAllBtn).toBeInTheDocument();

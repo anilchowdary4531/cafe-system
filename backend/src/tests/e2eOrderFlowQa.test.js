@@ -655,7 +655,7 @@ test("Tiffzy Comprehensive End-to-End Order Flow QA", async (t) => {
       restaurantId: restaurant.id,
       mode: "SELF_PICK",
       scope: "ITEMS",
-      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF" },
+      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF", designation: "SENIOR_CHEF" },
     });
 
     // Concurrently Chef A and Chef B attempt to self-pick Item 4

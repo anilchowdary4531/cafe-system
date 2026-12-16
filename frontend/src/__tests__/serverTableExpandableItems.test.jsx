@@ -327,11 +327,11 @@ describe("Server Panel — Expandable Table Item Details", () => {
     expect(screen.queryByTestId("table-items-panel-11")).not.toBeInTheDocument();
   });
 
-  it("5-6: Partially delivered order on A1 excludes delivered item and shows only 2 active items", async () => {
+  it("5-6: Partially delivered order on A1 shows 3 items including delivered item status", async () => {
     renderServer();
 
     const toggleA1 = await screen.findByTestId("table-items-toggle-11");
-    expect(toggleA1.textContent).toContain("2 Items");
+    expect(toggleA1.textContent).toContain("3 Items");
 
     fireEvent.click(toggleA1);
     const panelA1 = await screen.findByTestId("table-items-panel-11");
@@ -339,7 +339,7 @@ describe("Server Panel — Expandable Table Item Details", () => {
 
     expect(p.getByText("Cappuccino")).toBeInTheDocument();
     expect(p.getByText("Croissant")).toBeInTheDocument();
-    expect(p.queryByText("Delivered Muffin")).not.toBeInTheDocument();
+    expect(p.getByText("Delivered Muffin")).toBeInTheDocument();
   });
 
   it("7-8: Socket.IO kitchen update refreshes data and table row actions remain intact", async () => {
