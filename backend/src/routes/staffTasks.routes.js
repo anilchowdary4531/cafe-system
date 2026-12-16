@@ -1,7 +1,7 @@
 import { requireStaffJwt } from "../services/staffAuthService.js";
 import { logAuditEvent } from "../services/auditLogService.js";
 import { completeSessionAndReleaseTable } from "../services/tableSessionService.js";
-import { syncParentOrderStatusFromKots, getCanonicalReadyItems } from "../services/kotService.js";
+import { syncParentOrderStatusFromKots, getCanonicalReadyItems, getKitchenServiceQueue, updateKotItemStatus, deliverReadyItemsForTable } from "../services/kotService.js";
 import { createAndDispatchNotification, dispatchDesignationNotification } from "../services/notificationService.js";
 import { NOTIFICATION_TYPES, RECIPIENT_TYPES } from "../constants/notificationTypes.js";
 import { formatTableDisplayLabel } from "../utils/tableIdentity.js";
@@ -841,12 +841,119 @@ export default async function staffTaskRoutes(app, deps = {}) {
     }
   });
 
+  app.get("/api/v1/staff/kitchen-service-queue", { preHandler: requireStaff }, async (req, reply) => {
+    try {
+      const restaurantId = getEffectiveRid(req);
+      if (!restaurantId) return reply.code(400).send({ message: "restaurantId required" });
+
+      const { deliveredRange, deliveredDate, deliveredFrom, deliveredTo } = req.query || {};
+      const queue = await getKitchenServiceQueue({
+        prisma,
+        restaurantId,
+        deliveredRange,
+        deliveredDate,
+        deliveredFrom,
+        deliveredTo,
+      });
+      return reply.send({ success: true, ok: true, ...queue });
+    } catch (err) {
+      return reply.code(500).send({ message: err.message || "Failed to fetch kitchen service queue" });
+    }
+  });
+
+  /**
+   * PUT /api/v1/staff/food-runner-items/:itemId/pickup
+   * Optional server pickup action: transitions item from READY -> OUT_FOR_SERVICE
+   */
+  app.put("/api/v1/staff/food-runner-items/:itemId/pickup", { preHandler: requireStaff }, async (req, reply) => {
+    try {
+      const actorRole = String(req.staffActor?.role || req.user?.role || "").trim().toUpperCase();
+      if (actorRole === "CHEF") {
+        return reply.code(403).send({
+          success: false,
+          code: "FORBIDDEN_CHEF_PICKUP",
+          message: "Chef roles cannot pick up items for table service. Only an authorized Server or Manager can perform this action.",
+        });
+      }
+
+      const itemId = Number(req.params.itemId);
+      if (!itemId) return reply.code(400).send({ message: "Invalid itemId" });
+
+      const restaurantId = getEffectiveRid(req);
+      const existing = await prisma.kitchenOrderTicketItem.findFirst({
+        where: { id: itemId, ...(restaurantId ? { kot: { restaurantId } } : {}) },
+        select: { id: true, kotId: true, status: true, kot: { select: { restaurantId: true, orderId: true } } },
+      });
+      if (!existing) {
+        return reply.code(404).send({ message: "Item not found in this restaurant" });
+      }
+
+      const rid = restaurantId || Number(existing.kot?.restaurantId || 0);
+      const actor = {
+        userId: req.staffActor?.userId || req.user?.id || null,
+        userName: req.staffActor?.name || req.staffActor?.userName || req.user?.name || "Server",
+        role: actorRole,
+      };
+
+      const { kot, order } = await updateKotItemStatus({
+        prisma,
+        kotId: existing.kotId,
+        itemId,
+        restaurantId: rid,
+        nextStatus: "OUT_FOR_SERVICE",
+        actor,
+      });
+
+      const updatedItem = (kot?.items || []).find((it) => it.id === itemId);
+      const io = app.io || req.server?.io;
+      const staff = app.staff || req.server?.staff;
+      const pickupPayload = {
+        kotId: existing.kotId,
+        itemId,
+        status: "OUT_FOR_SERVICE",
+        kot,
+        item: updatedItem,
+        orderId: kot?.orderId || existing.kot?.orderId || null,
+      };
+      if (staff) {
+        staff.to(`restaurant_${rid}`).emit("server.item.picked_up", pickupPayload);
+        staff.to(`restaurant:${rid}`).emit("server.item.picked_up", pickupPayload);
+        staff.to(`restaurant_${rid}`).emit("kot:item_updated", pickupPayload);
+        staff.to(`restaurant:${rid}`).emit("kot:item_updated", pickupPayload);
+        staff.to(`restaurant_${rid}`).emit("kitchen:item_status_updated", pickupPayload);
+        staff.to(`restaurant:${rid}`).emit("kitchen:item_status_updated", pickupPayload);
+      }
+      if (io) {
+        io.to(`restaurant_${rid}`).emit("server.item.picked_up", pickupPayload);
+        io.to(`restaurant:${rid}`).emit("server.item.picked_up", pickupPayload);
+        io.to(`restaurant_${rid}`).emit("kot:item_updated", pickupPayload);
+        io.to(`restaurant:${rid}`).emit("kot:item_updated", pickupPayload);
+      }
+
+      return reply.send({ success: true, ok: true, item: updatedItem, kot, order });
+    } catch (err) {
+      if (err?.status === 400 || err?.status === 409) {
+        return reply.code(err.status).send({ success: false, code: err.code, message: err.message });
+      }
+      return reply.code(500).send({ message: err.message || "Failed to mark item out for service" });
+    }
+  });
+
   /**
    * PUT /api/v1/staff/food-runner-items/:itemId/delivered
-   * Mark ready food item delivered by Steward
+   * Mark ready food item delivered by Server / Steward / Manager
    */
   app.put("/api/v1/staff/food-runner-items/:itemId/delivered", { preHandler: requireStaff }, async (req, reply) => {
     try {
+      const actorRole = String(req.staffActor?.role || req.user?.role || "").trim().toUpperCase();
+      if (actorRole === "CHEF") {
+        return reply.code(403).send({
+          success: false,
+          code: "FORBIDDEN_CHEF_DELIVERY",
+          message: "Chef roles cannot confirm delivery. Only an authorized Server or Manager can mark items delivered.",
+        });
+      }
+
       const itemId = Number(req.params.itemId);
       if (!itemId) return reply.code(400).send({ message: "Invalid itemId" });
 
@@ -859,6 +966,12 @@ export default async function staffTaskRoutes(app, deps = {}) {
         include: {
           kot: {
             include: {
+              restaurant: {
+                select: {
+                  id: true,
+                  kitchenPrintServingMode: true,
+                },
+              },
               tableSession: {
                 select: {
                   id: true,
@@ -917,26 +1030,68 @@ export default async function staffTaskRoutes(app, deps = {}) {
         });
       }
 
+      if (
+        existing.status === "CANCELLED" ||
+        existing.kot?.status === "CANCELLED" ||
+        existing.kot?.order?.status === "CANCELLED"
+      ) {
+        return reply.code(400).send({
+          success: false,
+          code: "item_cancelled",
+          message: "Cannot deliver a cancelled item.",
+        });
+      }
+
+      let isPrintServingMode = Boolean(existing.kot?.restaurant?.kitchenPrintServingMode);
+      if (!isPrintServingMode && (existing.kot?.restaurantId || restaurantId) && typeof prisma.restaurant?.findUnique === "function") {
+        const rest = await prisma.restaurant.findUnique({
+          where: { id: Number(existing.kot?.restaurantId || restaurantId) },
+          select: { kitchenPrintServingMode: true },
+        }).catch(() => null);
+        isPrintServingMode = Boolean(rest?.kitchenPrintServingMode);
+      }
+
       const isItemReady =
+        isPrintServingMode ||
         existing.status === "READY" ||
+        existing.status === "OUT_FOR_SERVICE" ||
         existing.kot?.status === "READY" ||
         existing.kot?.order?.status === "READY";
       if (!isItemReady) {
         return reply.code(400).send({
           success: false,
           code: "item_not_ready",
-          message: `Cannot deliver item with status '${existing.status}'. Item must be READY.`,
+          message: `Cannot deliver item with status '${existing.status}'. Item must be READY or OUT_FOR_SERVICE.`,
         });
       }
 
       const nowTimestamp = Date.now();
-      const nowIso = new Date(nowTimestamp).toISOString();
+      const nowDate = new Date(nowTimestamp);
+      const nowIso = nowDate.toISOString();
+      const deliveredByUserId = Number(req.staffActor?.userId || req.user?.id || 0) || null;
+      const deliveredByName = req.staffActor?.name || req.staffActor?.userName || req.user?.name || "Server";
 
       // Execute authoritative state mutations inside transaction
-      const { updatedItem, finalKot, updatedOrder, kotTableId, kotSection, kotTableNo } = await prisma.$transaction(async (tx) => {
-        const updated = await tx.kitchenOrderTicketItem.update({
+      const txResult = await prisma.$transaction(async (tx) => {
+        const claim = await tx.kitchenOrderTicketItem.updateMany({
+          where: {
+            id: itemId,
+            status: { notIn: ["SERVED", "DELIVERED", "CANCELLED"] },
+          },
+          data: {
+            status: "SERVED",
+            deliveredAt: nowDate,
+            deliveredByUserId,
+            deliveredByName,
+          },
+        });
+
+        if (!claim?.count) {
+          return { alreadyServedConcurrent: true };
+        }
+
+        const updated = await tx.kitchenOrderTicketItem.findUnique({
           where: { id: itemId },
-          data: { status: "SERVED" },
           include: {
             kot: {
               include: {
@@ -982,9 +1137,9 @@ export default async function staffTaskRoutes(app, deps = {}) {
 
         const activeItems = (reloadedKot?.items || []).filter((it) => it.status !== "CANCELLED");
         let autoKotStatus = reloadedKot?.status;
-        if (activeItems.length > 0 && activeItems.every((it) => it.status === "SERVED")) {
+        if (activeItems.length > 0 && activeItems.every((it) => it.status === "SERVED" || it.status === "DELIVERED")) {
           autoKotStatus = "SERVED";
-        } else if (activeItems.length > 0 && activeItems.every((it) => it.status === "READY" || it.status === "SERVED")) {
+        } else if (activeItems.length > 0 && activeItems.every((it) => it.status === "READY" || it.status === "SERVED" || it.status === "DELIVERED")) {
           autoKotStatus = "READY";
         }
 
@@ -1035,6 +1190,23 @@ export default async function staffTaskRoutes(app, deps = {}) {
         };
       });
 
+      if (txResult?.alreadyServedConcurrent) {
+        return reply.send({
+          success: true,
+          ok: true,
+          message: "Item already marked SERVED",
+          item: existing,
+          kot: existing.kot,
+          order: existing.kot?.order || null,
+          tableId: existingTableId,
+          tableNo: existingTableNo,
+          section: existingSection,
+          alreadyServed: true,
+        });
+      }
+
+      const { updatedItem, finalKot, updatedOrder, kotTableId, kotSection, kotTableNo } = txResult;
+
       const staff = realtime?.staff || null;
       const io = realtime?.io || null;
       const rid = updatedItem.kot?.restaurantId || restaurantId;
@@ -1062,7 +1234,12 @@ export default async function staffTaskRoutes(app, deps = {}) {
           section: kotSection,
           tableNo: kotTableNo,
           status: updatedOrder?.status === "DELIVERED" ? "DELIVERED" : "OCCUPIED",
-          activeOrderStatus: updatedOrder?.status === "DELIVERED" ? "DELIVERED" : undefined,
+          activeOrderStatus:
+            updatedOrder?.status === "DELIVERED"
+              ? "DELIVERED"
+              : updatedOrder?.status === "PARTIALLY_DELIVERED"
+                ? "PARTIALLY_DELIVERED"
+                : undefined,
           isOccupied: true,
           version: nowTimestamp,
           updatedAt: nowIso,
@@ -1077,15 +1254,21 @@ export default async function staffTaskRoutes(app, deps = {}) {
           staff.to(`restaurant:${rid}`).emit("kitchen:item_status_updated", { kotId: updatedItem.kotId, itemId, status: "SERVED", kot: finalKot, item: updatedItem });
           staff.to(`restaurant_${rid}`).emit("kitchen:item_served", { kotId: updatedItem.kotId, itemId, status: "SERVED", kot: finalKot, item: updatedItem });
           staff.to(`restaurant:${rid}`).emit("kitchen:item_served", { kotId: updatedItem.kotId, itemId, status: "SERVED", kot: finalKot, item: updatedItem });
+          staff.to(`restaurant_${rid}`).emit("server.item.delivered", { kotId: updatedItem.kotId, itemId, status: "DELIVERED", kot: finalKot, item: updatedItem, orderId: updatedOrder?.id || updatedItem.kot?.orderId || null });
+          staff.to(`restaurant:${rid}`).emit("server.item.delivered", { kotId: updatedItem.kotId, itemId, status: "DELIVERED", kot: finalKot, item: updatedItem, orderId: updatedOrder?.id || updatedItem.kot?.orderId || null });
           staff.to(`restaurant_${rid}`).emit("kot:status_updated", finalKot);
           staff.to(`restaurant:${rid}`).emit("kot:status_updated", finalKot);
           if (updatedOrder) {
             staff.to(`restaurant_${rid}`).emit("order:updated", updatedOrder);
             staff.to(`restaurant:${rid}`).emit("order:updated", updatedOrder);
+            staff.to(`restaurant_${rid}`).emit("order.status.updated", { orderId: updatedOrder.id, status: updatedOrder.status, order: updatedOrder });
+            staff.to(`restaurant:${rid}`).emit("order.status.updated", { orderId: updatedOrder.id, status: updatedOrder.status, order: updatedOrder });
           }
           if (kotTableNo || kotTableId) {
             staff.to(`restaurant_${rid}`).emit("table:updated", tableUpdatePayload);
             staff.to(`restaurant:${rid}`).emit("table:updated", tableUpdatePayload);
+            staff.to(`restaurant_${rid}`).emit("table.status.updated", tableUpdatePayload);
+            staff.to(`restaurant:${rid}`).emit("table.status.updated", tableUpdatePayload);
           }
         }
 
@@ -1098,15 +1281,27 @@ export default async function staffTaskRoutes(app, deps = {}) {
           io.to(`restaurant:${rid}`).emit("kitchen:item_status_updated", { kotId: updatedItem.kotId, itemId, status: "SERVED", kot: finalKot, item: updatedItem });
           io.to(`restaurant_${rid}`).emit("kitchen:item_served", { kotId: updatedItem.kotId, itemId, status: "SERVED", kot: finalKot, item: updatedItem });
           io.to(`restaurant:${rid}`).emit("kitchen:item_served", { kotId: updatedItem.kotId, itemId, status: "SERVED", kot: finalKot, item: updatedItem });
+          io.to(`restaurant_${rid}`).emit("server.item.delivered", { kotId: updatedItem.kotId, itemId, status: "DELIVERED", kot: finalKot, item: updatedItem, orderId: updatedOrder?.id || updatedItem.kot?.orderId || null });
+          io.to(`restaurant:${rid}`).emit("server.item.delivered", { kotId: updatedItem.kotId, itemId, status: "DELIVERED", kot: finalKot, item: updatedItem, orderId: updatedOrder?.id || updatedItem.kot?.orderId || null });
           io.to(`restaurant_${rid}`).emit("kot:status_updated", finalKot);
           io.to(`restaurant:${rid}`).emit("kot:status_updated", finalKot);
           if (updatedOrder) {
             io.to(`restaurant_${rid}`).emit("order:updated", updatedOrder);
             io.to(`restaurant:${rid}`).emit("order:updated", updatedOrder);
+            io.to(`restaurant_${rid}`).emit("order.status.updated", { orderId: updatedOrder.id, status: updatedOrder.status, order: updatedOrder });
+            io.to(`restaurant:${rid}`).emit("order.status.updated", { orderId: updatedOrder.id, status: updatedOrder.status, order: updatedOrder });
+            if (updatedOrder.customerId) {
+              io.to(`customer_${updatedOrder.customerId}`).emit("order:updated", updatedOrder);
+              io.to(`customer:${updatedOrder.customerId}`).emit("order:updated", updatedOrder);
+              io.to(`customer_${updatedOrder.customerId}`).emit("order.status.updated", { orderId: updatedOrder.id, status: updatedOrder.status, order: updatedOrder });
+              io.to(`customer:${updatedOrder.customerId}`).emit("order.status.updated", { orderId: updatedOrder.id, status: updatedOrder.status, order: updatedOrder });
+            }
           }
           if (kotTableNo || kotTableId) {
             io.to(`restaurant_${rid}`).emit("table:updated", tableUpdatePayload);
             io.to(`restaurant:${rid}`).emit("table:updated", tableUpdatePayload);
+            io.to(`restaurant_${rid}`).emit("table.status.updated", tableUpdatePayload);
+            io.to(`restaurant:${rid}`).emit("table.status.updated", tableUpdatePayload);
           }
         }
 
@@ -1267,6 +1462,42 @@ export default async function staffTaskRoutes(app, deps = {}) {
       });
     } catch (err) {
       return reply.code(500).send({ message: err.message || "Failed to mark item delivered" });
+    }
+  });
+
+  /**
+   * PUT /api/v1/staff/tables/:tableId/deliver-all
+   * Atomically and idempotently deliver all READY / OUT_FOR_SERVICE items for a table
+   */
+  app.put("/api/v1/staff/tables/:tableId/deliver-all", { preHandler: requireStaff }, async (req, reply) => {
+    try {
+      const tableId = Number(req.params.tableId);
+      const restaurantId = getEffectiveRid(req);
+      const actor = {
+        userId: req.staffActor?.userId || req.user?.id || null,
+        userName: req.staffActor?.name || req.staffActor?.userName || req.user?.name || "Server",
+        role: req.staffActor?.role || req.user?.role || "",
+      };
+      const itemIds = Array.isArray(req.body?.itemIds) ? req.body.itemIds : null;
+
+      const result = await deliverReadyItemsForTable({
+        prisma,
+        restaurantId,
+        tableId,
+        itemIds,
+        actor,
+        realtime: {
+          io: realtime?.io || app.io || req.server?.io || null,
+          staff: realtime?.staff || app.staff || req.server?.staff || null,
+        },
+      });
+
+      return reply.send(result);
+    } catch (err) {
+      if (err?.status === 400 || err?.status === 403 || err?.status === 404) {
+        return reply.code(err.status).send({ success: false, code: err.code, message: err.message });
+      }
+      return reply.code(500).send({ message: err.message || "Failed to mark all items delivered" });
     }
   });
 

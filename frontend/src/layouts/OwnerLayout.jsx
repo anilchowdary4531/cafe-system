@@ -49,14 +49,20 @@ import {
     Boxes,
     ShoppingCart,
     ShieldCheck,
+    ChevronDown,
+    ChevronRight,
+    UserPlus,
 } from "lucide-react";
+import AssignServerModal from "../components/AssignServerModal";
+import TableOrderModal from "../components/TableOrderModal";
+import { groupLiveOrdersByTable, getOrderItemQuantity } from "../utils/liveOrderGrouping";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { resolveRestaurantName, resolveAuthoritativeRestaurantId } from "../utils/restaurantContext";
 import BrandLogo from "../components/BrandLogo";
 import Footer from "../components/Footer";
 import { useAuth } from "../context/AuthContext";
-import { resolveEffectiveStaffRole, isServerStaff } from "../utils/staffRole";
+import { resolveEffectiveStaffRole, isServerStaff, isSeniorChef } from "../utils/staffRole";
 import { showToast } from "../utils/toast";
 import tiffzyLogo from "../assets/tiffzy-logo.png";
 import NewOrderPopup from "../components/NewOrderPopup";
@@ -437,12 +443,12 @@ const normalizeTableRows = (rows) => {
         list.push(item);
     }
     return list.map((table, index) => {
+            const rawSession = table?.activeSession || table?.session || null;
             const sessionMatchesTable = Boolean(
-                table?.activeSession &&
-                table.activeSession.tableId &&
-                String(table.activeSession.tableId) === String(table.id)
+                rawSession &&
+                (!rawSession.tableId || String(rawSession.tableId) === String(table.id))
             );
-            const activeSessionForTable = sessionMatchesTable ? table.activeSession : null;
+            const activeSessionForTable = sessionMatchesTable ? rawSession : null;
 
             const rawActiveOrders = Array.isArray(table?.activeOrders)
                 ? table.activeOrders
@@ -503,7 +509,7 @@ const normalizeTableRows = (rows) => {
             const assignedWaiterId = serverIdFromSession || (table?.assignedWaiterId ? Number(table.assignedWaiterId) : null);
 
             const occupiedSince = isOccupied
-                ? (activeSessionForTable?.createdAt || activeOrders[0]?.createdAt || null)
+                ? (activeSessionForTable?.openedAt || activeSessionForTable?.createdAt || activeOrders[0]?.createdAt || null)
                 : null;
 
             return {
@@ -537,6 +543,14 @@ const normalizeTableRows = (rows) => {
                 lastOrderAt: isOccupied ? (activeOrders[activeOrders.length - 1]?.createdAt || null) : null,
                 activeOrders,
                 activeSession: activeSessionForTable,
+                occupancyAlertActive: Boolean(table?.occupancyAlertActive || activeSessionForTable?.occupancyAlertActive),
+                occupancyAlertTriggeredAt: table?.occupancyAlertTriggeredAt || activeSessionForTable?.occupancyAlertTriggeredAt || null,
+                occupancyAlertAcknowledgedAt: table?.occupancyAlertAcknowledgedAt || activeSessionForTable?.occupancyAlertAcknowledgedAt || null,
+                occupancyAlertAcknowledgedBy: table?.occupancyAlertAcknowledgedBy || activeSessionForTable?.occupancyAlertAcknowledgedBy || null,
+                occupancyAlertStatus: table?.occupancyAlertStatus || activeSessionForTable?.occupancyAlertStatus || null,
+                occupancyAlertAction: table?.occupancyAlertAction || activeSessionForTable?.occupancyAlertAction || null,
+                occupancyAlertId: table?.occupancyAlertId || activeSessionForTable?.occupancyAlertId || null,
+                isLongOccupancy: Boolean(table?.isLongOccupancy || activeSessionForTable?.isLongOccupancy),
                 assignmentKey: table?.id
                     ? `table-id-${table.id}`
                     : `table-no-${String(table?.tableNo || "").trim().toLowerCase() || index}`,
@@ -779,7 +793,12 @@ export default function OwnerLayout() {
     const [openOrdersTableKey, setOpenOrdersTableKey] = useState("");
     const [openStaffTableKey, setOpenStaffTableKey] = useState("");
     const [openMoreTableKey, setOpenMoreTableKey] = useState("");
+    const [assignServerModalTable, setAssignServerModalTable] = useState(null);
+    const [orderModalTable, setOrderModalTable] = useState(null);
     const [completingTableKey, setCompletingTableKey] = useState("");
+    const [occupancyAlertTarget, setOccupancyAlertTarget] = useState(null);
+    const [acknowledgingAlert, setAcknowledgingAlert] = useState(false);
+    const [occupancyAlertError, setOccupancyAlertError] = useState("");
     const [receiptActionError, setReceiptActionError] = useState("");
     const [tablePopoverPlacement, setTablePopoverPlacement] = useState({});
     const [selectedLiveOrder, setSelectedLiveOrder] = useState(null);
@@ -915,6 +934,14 @@ export default function OwnerLayout() {
             accessKey: "kitchen",
         },
         {
+            label: "Senior Chef Command Center",
+            path: "/kitchen",
+            icon: <ChefHat size={18} />,
+            accessKey: "kitchen",
+            allowedRoles: ["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"],
+            requiresSeniorChef: true,
+        },
+        {
             label: "Printers",
             path: "/owner/printers",
             icon: <Printer size={18} />,
@@ -1000,9 +1027,13 @@ export default function OwnerLayout() {
         },
     ];
 
-    const visibleNavItems = navItems.filter((item) =>
-        hasModuleAccess(access, item.accessKey, item.fallbackKey)
-    );
+    const seniorChefAuthorized = isSeniorChef(user?.role, user?.designation);
+    const visibleNavItems = navItems.filter((item) => {
+        if (!hasModuleAccess(access, item.accessKey, item.fallbackKey)) return false;
+        if (Array.isArray(item.allowedRoles) && !item.allowedRoles.includes(effectiveRole)) return false;
+        if (item.requiresSeniorChef && !seniorChefAuthorized) return false;
+        return true;
+    });
 
     const firstAllowedPath = visibleNavItems[0]?.path || "/owner";
 
@@ -1316,6 +1347,36 @@ export default function OwnerLayout() {
         };
 
         const handleSessionUpdated = (session) => {
+            if (session && session.tableId && session.status && session.status !== "CLOSED" && session.status !== "CANCELLED") {
+                const targetId = Number(session.tableId);
+                setTableOverview((prev) => {
+                    const updatedTables = (prev.tables || []).map((t) => {
+                        if (Number(t.id) !== targetId) return t;
+                        const nextSession = t.activeSession
+                            ? {
+                                ...t.activeSession,
+                                occupancyAlertTriggeredAt: session.occupancyAlertTriggeredAt ?? t.activeSession.occupancyAlertTriggeredAt,
+                                occupancyAlertAcknowledgedAt: session.occupancyAlertAcknowledgedAt ?? t.activeSession.occupancyAlertAcknowledgedAt,
+                                occupancyAlertAcknowledgedBy: session.occupancyAlertAcknowledgedBy ?? t.activeSession.occupancyAlertAcknowledgedBy,
+                                occupancyAlertStatus: session.occupancyAlertStatus ?? t.activeSession.occupancyAlertStatus,
+                                occupancyAlertAction: session.occupancyAlertAction ?? t.activeSession.occupancyAlertAction,
+                                occupancyAlertActive: typeof session.occupancyAlertActive === "boolean" ? session.occupancyAlertActive : t.activeSession.occupancyAlertActive,
+                            }
+                            : t.activeSession;
+                        return {
+                            ...t,
+                            activeSession: nextSession,
+                            occupancyAlertTriggeredAt: session.occupancyAlertTriggeredAt ?? t.occupancyAlertTriggeredAt,
+                            occupancyAlertAcknowledgedAt: session.occupancyAlertAcknowledgedAt ?? t.occupancyAlertAcknowledgedAt,
+                            occupancyAlertAcknowledgedBy: session.occupancyAlertAcknowledgedBy ?? t.occupancyAlertAcknowledgedBy,
+                            occupancyAlertStatus: session.occupancyAlertStatus ?? t.occupancyAlertStatus,
+                            occupancyAlertAction: session.occupancyAlertAction ?? t.occupancyAlertAction,
+                            occupancyAlertActive: typeof session.occupancyAlertActive === "boolean" ? session.occupancyAlertActive : t.occupancyAlertActive,
+                        };
+                    });
+                    return { ...prev, tables: updatedTables };
+                });
+            }
             if (session && (!session.status || session.status === "CLOSED" || session.status === "CANCELLED")) {
                 const targetId = session.tableId ? Number(session.tableId) : null;
                 if (!targetId) return; // Strict canonical table identity: never guess or use session.id as table id!
@@ -1363,7 +1424,13 @@ export default function OwnerLayout() {
             loadTableOverview();
         };
 
+        const seenNotificationIds = new Set();
         const handleNotificationNew = (notif) => {
+            if (notif?.id != null) {
+                const key = String(notif.id);
+                if (seenNotificationIds.has(key)) return;
+                seenNotificationIds.add(key);
+            }
             setUnreadCount((c) => (typeof c === "number" ? c + 1 : 1));
             playNotificationSound("default").catch(() => {});
             if (notif) {
@@ -1383,6 +1450,8 @@ export default function OwnerLayout() {
         socket.on("order:updated", loadTableOverview);
         socket.on("order:status_updated", loadTableOverview);
         socket.on("food:delivered", loadTableOverview);
+        socket.on("server.item.delivered", loadTableOverview);
+        socket.on("kot:item_updated", loadTableOverview);
         socket.on("payment:updated", loadTableOverview);
         socket.on("notification:new", handleNotificationNew);
         socket.on("reservation:updated", loadTableOverview);
@@ -1401,6 +1470,8 @@ export default function OwnerLayout() {
             socket.off("order:updated", loadTableOverview);
             socket.off("order:status_updated", loadTableOverview);
             socket.off("food:delivered", loadTableOverview);
+            socket.off("server.item.delivered", loadTableOverview);
+            socket.off("kot:item_updated", loadTableOverview);
             socket.off("payment:updated", loadTableOverview);
             socket.off("notification:new", handleNotificationNew);
             socket.off("reservation:updated", loadTableOverview);
@@ -1935,6 +2006,64 @@ export default function OwnerLayout() {
         }
     };
 
+    const handleContinueTable = async (table) => {
+        if (!restaurantId || !table?.id || acknowledgingAlert) return;
+        const sessionId = table.activeSession?.id || table.session?.id || null;
+        setAcknowledgingAlert(true);
+        setOccupancyAlertError("");
+        try {
+            const res = await axios.post(
+                `${API}/owner/${restaurantId}/tables/${table.id}/occupancy-alert/acknowledge`,
+                {
+                    sessionId,
+                    action: "CONTINUE_TABLE",
+                    actorName: user?.name || user?.email || "Owner",
+                }
+            );
+            const ackAt = res?.data?.occupancyAlertAcknowledgedAt || new Date().toISOString();
+            setTableOverview((prev) => ({
+                ...prev,
+                tables: (prev.tables || []).map((t) => {
+                    if (Number(t.id) !== Number(table.id)) return t;
+                    return {
+                        ...t,
+                        occupancyAlertActive: false,
+                        occupancyAlertAcknowledgedAt: ackAt,
+                        occupancyAlertStatus: "ACKNOWLEDGED",
+                        occupancyAlertAction: "CONTINUE_TABLE",
+                        activeSession: t.activeSession
+                            ? {
+                                ...t.activeSession,
+                                occupancyAlertActive: false,
+                                occupancyAlertAcknowledgedAt: ackAt,
+                                occupancyAlertStatus: "ACKNOWLEDGED",
+                                occupancyAlertAction: "CONTINUE_TABLE",
+                            }
+                            : t.activeSession,
+                    };
+                }),
+            }));
+            setOccupancyAlertTarget(null);
+            showToast({
+                title: "Table Continued",
+                message: `Table ${table.tableNo} alert acknowledged. Session and orders preserved.`,
+                variant: "success",
+            });
+            refreshTableOverview();
+        } catch (err) {
+            const msg = err?.response?.data?.message || err?.message || "Failed to acknowledge occupancy alert.";
+            setOccupancyAlertError(msg);
+        } finally {
+            setAcknowledgingAlert(false);
+        }
+    };
+
+    const handleFreeFromOccupancyAlert = async (table) => {
+        if (!table) return;
+        setOccupancyAlertTarget(null);
+        await handleFreeTable(table, table.assignmentKey);
+    };
+
     const copyQrLink = async (table) => {
         const url = table.qrTargetUrl
             ? `${window.location.origin}${table.qrTargetUrl}`
@@ -2092,13 +2221,23 @@ export default function OwnerLayout() {
         if (match) return [[match, groupedTablesMap[match]]];
         return availableGroupNames.map((name) => [name, groupedTablesMap[name]]);
     }, [activeGroupFilter, availableGroupNames, groupedTablesMap]);
+    const [expandedLiveTableKeys, setExpandedLiveTableKeys] = useState({});
+    const toggleLiveTableGroup = useCallback((groupKey) => {
+        setExpandedLiveTableKeys((prev) => ({
+            ...prev,
+            [groupKey]: !prev[groupKey],
+        }));
+    }, []);
+
     const stripOnlineOrders = useMemo(() => {
         const rows = tableOverview.tables.flatMap((table) => {
             const activeOrders = Array.isArray(table?.activeOrders) ? table.activeOrders : [];
             return activeOrders.map((order) => ({
                 ...order,
+                restaurantId: order?.restaurantId || table?.restaurantId || restaurantId || null,
+                tableId: order?.tableId || table?.id || null,
                 tableKey: table?.key || table?.assignmentKey || "table",
-                tableNo: table?.tableNo || "--",
+                tableNo: order?.tableNo || table?.tableNo || "--",
                 sortTime: resolveOrderSortTime(order),
             }));
         });
@@ -2114,10 +2253,19 @@ export default function OwnerLayout() {
             uniqueRows.push(order);
         }
 
-        return uniqueRows
-            .sort((a, b) => b.sortTime - a.sortTime || Number(b.id || 0) - Number(a.id || 0))
-            .slice(0, 8);
-    }, [tableOverview.tables]);
+        return uniqueRows.sort(
+            (a, b) => b.sortTime - a.sortTime || Number(b.id || 0) - Number(a.id || 0)
+        );
+    }, [tableOverview.tables, restaurantId]);
+
+    const groupedLiveOrders = useMemo(
+        () =>
+            groupLiveOrdersByTable(stripOnlineOrders, {
+                fallbackRestaurantId: restaurantId,
+                getOrderTotal: getReceiptOrderTotal,
+            }),
+        [stripOnlineOrders, restaurantId]
+    );
     const selectedLiveOrderItems = Array.isArray(selectedLiveOrder?.items)
         ? selectedLiveOrder.items
         : [];
@@ -2741,11 +2889,27 @@ export default function OwnerLayout() {
                                                 };
 
                                                 const hasAnyPopoverOpen = isOrdersOpen || isStaffOpen || isMoreOpen;
+                                                const occupiedMinutes = table.occupiedSince
+                                                    ? Math.max(0, Math.floor((Date.now() - new Date(table.occupiedSince).getTime()) / 60000))
+                                                    : 0;
+                                                const isOccupancyAck = Boolean(
+                                                    table.occupancyAlertAcknowledgedAt ||
+                                                    table.activeSession?.occupancyAlertAcknowledgedAt ||
+                                                    table.occupancyAlertStatus === "ACKNOWLEDGED" ||
+                                                    table.occupancyAlertStatus === "RESOLVED"
+                                                );
+                                                const showLongOccupancyAlert =
+                                                    table.isOccupied &&
+                                                    !isOccupancyAck &&
+                                                    (Boolean(table.occupancyAlertActive) ||
+                                                        Boolean(table.activeSession?.occupancyAlertActive) ||
+                                                        occupiedMinutes >= 90);
 
                                                 return (
                                                     <div
                                                         key={table.key}
                                                         data-table-card="true"
+                                                        onClick={() => setOrderModalTable(table)}
                                                         onDragOver={(event) =>
                                                             handleTableDragOver(event, assignmentKey)
                                                         }
@@ -2767,8 +2931,12 @@ export default function OwnerLayout() {
                                                                 ? ` - Managed by ${assignedStaffLabel}`
                                                                 : ""
                                                         }`}
-                                                        className={`theme-table-box relative w-full aspect-square flex flex-col justify-between rounded-xl p-2 sm:p-2.5 text-xs transition-all duration-200 state-${tableStateClassToken} ${
+                                                        className={`theme-table-box cursor-pointer relative w-full aspect-square flex flex-col justify-between rounded-xl p-2 sm:p-2.5 text-xs transition-all duration-200 state-${tableStateClassToken} ${
                                                             table.isOccupied ? "is-occupied" : ""
+                                                        } ${
+                                                            showLongOccupancyAlert
+                                                                ? "ring-2 ring-red-500/70 border-red-500/70 bg-red-500/[0.04]"
+                                                                : ""
                                                         } ${isDropTarget ? "is-drop-target" : ""} ${
                                                             hasAnyPopoverOpen
                                                                 ? "z-[50] shadow-xl ring-2 ring-amber-500/50 !transform-none"
@@ -2783,22 +2951,49 @@ export default function OwnerLayout() {
                                                             {/* Card Header: Table Number / Name + Actions */}
                                                             <div className="flex items-start justify-between gap-1">
                                                                 <div className="min-w-0 flex-1">
-                                                                    <p
-                                                                        className="truncate font-extrabold leading-tight text-[color:var(--app-text)]"
-                                                                        title={`Table ${tableLabel}`}
-                                                                        style={{
-                                                                            fontSize: `${Math.max(
-                                                                                11,
-                                                                                tableLabel.length > 6
-                                                                                    ? Math.round(13 * (tableZoom / 100))
-                                                                                    : tableLabel.length > 4
-                                                                                    ? Math.round(16 * (tableZoom / 100))
-                                                                                    : Math.round(19 * (tableZoom / 100))
-                                                                            )}px`,
-                                                                        }}
-                                                                    >
-                                                                        {tableLabel}
-                                                                    </p>
+                                                                    <div className="flex items-center gap-1.5 min-w-0">
+                                                                        {showLongOccupancyAlert && (
+                                                                            <span
+                                                                                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-red-500 animate-pulse shadow-xs shadow-red-500/60"
+                                                                                title="Long Occupancy Alert (> 90m)"
+                                                                            />
+                                                                        )}
+                                                                        <p
+                                                                            className="truncate font-extrabold leading-tight text-[color:var(--app-text)]"
+                                                                            title={`Table ${tableLabel}`}
+                                                                            style={{
+                                                                                fontSize: `${Math.max(
+                                                                                    11,
+                                                                                    tableLabel.length > 6
+                                                                                        ? Math.round(13 * (tableZoom / 100))
+                                                                                        : tableLabel.length > 4
+                                                                                        ? Math.round(16 * (tableZoom / 100))
+                                                                                        : Math.round(19 * (tableZoom / 100))
+                                                                                )}px`,
+                                                                            }}
+                                                                        >
+                                                                            {tableLabel}
+                                                                        </p>
+                                                                    </div>
+                                                                    {showLongOccupancyAlert && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={(event) => {
+                                                                                event.stopPropagation();
+                                                                                setOccupancyAlertError("");
+                                                                                setOccupancyAlertTarget({
+                                                                                    ...table,
+                                                                                    occupiedMinutes,
+                                                                                    occupiedFor,
+                                                                                });
+                                                                            }}
+                                                                            className="mt-1 inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wide text-red-500 hover:bg-red-500/25 transition cursor-pointer"
+                                                                            aria-label={`Long Occupancy Alert for Table ${tableLabel}`}
+                                                                        >
+                                                                            <span>LONG OCCUPANCY</span>
+                                                                            {occupiedFor && <span className="font-mono">• {occupiedFor}</span>}
+                                                                        </button>
+                                                                    )}
                                                                 </div>
 
                                                                 <div className="flex items-center gap-1 shrink-0">
@@ -3247,6 +3442,34 @@ export default function OwnerLayout() {
                                                                     <span>{table.seats || 4} Seats</span>
                                                                 </div>
 
+                                                                {/* 0. Order Food */}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(event) => {
+                                                                        event.stopPropagation();
+                                                                        setOpenMoreTableKey("");
+                                                                        setOrderModalTable(table);
+                                                                    }}
+                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition bg-orange-500/15 text-orange-500 hover:bg-orange-500/25 text-left cursor-pointer mb-0.5"
+                                                                >
+                                                                    <UtensilsCrossed size={13} className="shrink-0" />
+                                                                    <span>Order Food</span>
+                                                                </button>
+
+                                                                {/* 0b. Assign Server */}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(event) => {
+                                                                        event.stopPropagation();
+                                                                        setOpenMoreTableKey("");
+                                                                        setAssignServerModalTable(table);
+                                                                    }}
+                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+                                                                >
+                                                                    <UserPlus size={13} className="text-emerald-500 shrink-0" />
+                                                                    <span>{assignedStaff ? "Change Server" : "Assign Server"}</span>
+                                                                </button>
+
                                                                 {/* 1. Edit Table */}
                                                                 <button
                                                                     type="button"
@@ -3418,54 +3641,138 @@ export default function OwnerLayout() {
                                         </span>
                                     </div>
                                     <div className="mt-2.5 space-y-2 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:pr-1">
-                                        {stripOnlineOrders.length === 0 ? (
+                                        {groupedLiveOrders.length === 0 ? (
                                             <div className="py-4 text-xs theme-muted text-center border-b border-[color:var(--app-border)]/20">
                                                 No active live orders.
                                             </div>
                                         ) : (
-                                            stripOnlineOrders.map((order) => {
-                                                const orderTimeLabel = formatOrderTime(order.createdAt);
-                                                const status = String(order.status || "PLACED").toUpperCase();
-                                                const statusTone =
-                                                    status === "READY"
-                                                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                                                        : status === "PREPARING"
-                                                        ? "border-amber-500/30 bg-amber-500/10 text-amber-400"
-                                                        : status === "DELIVERED" || status === "SERVED"
-                                                        ? "border-purple-500/30 bg-purple-500/10 text-purple-400"
-                                                        : "border-cyan-500/30 bg-cyan-500/10 text-cyan-300";
+                                            groupedLiveOrders.map((group) => {
+                                                const isExpanded = Boolean(expandedLiveTableKeys[group.groupKey]);
+                                                const groupStatus = String(group.status || "PLACED").toUpperCase();
+                                                const groupStatusTone =
+                                                    groupStatus === "READY"
+                                                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
+                                                        : groupStatus === "PARTIALLY_DELIVERED"
+                                                        ? "border-orange-500/30 bg-orange-500/10 text-orange-500"
+                                                        : groupStatus === "PREPARING"
+                                                        ? "border-amber-500/30 bg-amber-500/10 text-amber-500"
+                                                        : groupStatus === "DELIVERED" || groupStatus === "SERVED"
+                                                        ? "border-purple-500/30 bg-purple-500/10 text-purple-500"
+                                                        : "border-cyan-500/30 bg-cyan-500/10 text-cyan-500";
                                                 return (
-                                                    <button
-                                                        key={`${order.tableKey}-${order.id}`}
-                                                        type="button"
-                                                        onClick={() => setSelectedLiveOrder(order)}
-                                                        className="theme-table-order-row block w-full rounded-xl border border-[color:var(--app-border)]/40 p-2.5 text-left transition duration-200 hover:border-amber-500/40 hover:bg-black/5 dark:hover:bg-white/5"
+                                                    <div
+                                                        key={group.groupKey}
+                                                        data-testid={`live-order-group-${group.tableNo || group.groupKey}`}
+                                                        className={`rounded-xl border transition ${
+                                                            isExpanded
+                                                                ? "border-orange-500/40 bg-orange-500/[0.03]"
+                                                                : "border-[color:var(--app-border)]/40 hover:border-orange-500/40"
+                                                        }`}
                                                     >
-                                                        <div className="flex items-start justify-between gap-2">
-                                                            <div className="min-w-0">
-                                                                <p className="truncate text-xs font-bold">
-                                                                    {order.orderNo ? order.orderNo : `#${order.id}`}
-                                                                </p>
-                                                                <p className="theme-muted mt-0.5 text-[11px]">
-                                                                    Table {order.tableNo || "--"}
-                                                                </p>
-                                                                {orderTimeLabel ? (
-                                                                    <p className="theme-muted text-[10px]">
-                                                                        Time {orderTimeLabel}
-                                                                    </p>
-                                                                ) : null}
+                                                        <button
+                                                            type="button"
+                                                            aria-expanded={isExpanded}
+                                                            onClick={() => toggleLiveTableGroup(group.groupKey)}
+                                                            className="w-full p-2.5 text-left flex flex-col gap-1.5 cursor-pointer"
+                                                        >
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                                    {isExpanded ? (
+                                                                        <ChevronDown size={14} className="text-orange-500 shrink-0" />
+                                                                    ) : (
+                                                                        <ChevronRight size={14} className="text-[color:var(--app-muted)] shrink-0" />
+                                                                    )}
+                                                                    <span className="truncate text-xs font-extrabold">
+                                                                        {group.label}
+                                                                    </span>
+                                                                </div>
+                                                                <span className={`inline-flex rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase shrink-0 ${groupStatusTone}`}>
+                                                                    {groupStatus}
+                                                                </span>
                                                             </div>
-                                                            <span className={`inline-flex rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase ${statusTone}`}>
-                                                                {status}
-                                                            </span>
-                                                        </div>
-                                                        <div className="mt-2 flex items-center justify-between border-t border-[color:var(--app-border)]/30 pt-1.5 text-xs">
-                                                            <span className="theme-muted text-[10px]">Total</span>
-                                                            <span className="font-bold text-amber-500">
-                                                                {formatReceiptAmount(getReceiptOrderTotal(order))}
-                                                            </span>
-                                                        </div>
-                                                    </button>
+                                                            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] pl-5">
+                                                                <span className="theme-muted font-medium">
+                                                                    {group.orderCount} {group.orderCount === 1 ? "Order" : "Orders"} · {group.totalItemCount} {group.totalItemCount === 1 ? "Item" : "Items"}
+                                                                </span>
+                                                                <span className="font-extrabold text-orange-500 tabular-nums">
+                                                                    {formatReceiptAmount(group.combinedTotal)}
+                                                                </span>
+                                                            </div>
+                                                        </button>
+
+                                                        {isExpanded && (
+                                                            <div className="border-t border-[color:var(--app-border)]/30 divide-y divide-[color:var(--app-border)]/25 px-2.5 pb-2">
+                                                                {group.orders.map((order) => {
+                                                                    const orderTimeLabel = formatOrderTime(order.createdAt);
+                                                                    const status = String(order.status || "PLACED").toUpperCase();
+                                                                    const payStatus = String(order.paymentStatus || "PENDING").toUpperCase();
+                                                                    const orderItems = Array.isArray(order.items) ? order.items : [];
+                                                                    const orderItemQty = getOrderItemQuantity(order);
+                                                                    const statusTone =
+                                                                        status === "READY"
+                                                                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
+                                                                            : status === "PARTIALLY_DELIVERED"
+                                                                            ? "border-orange-500/30 bg-orange-500/10 text-orange-500"
+                                                                            : status === "PREPARING"
+                                                                            ? "border-amber-500/30 bg-amber-500/10 text-amber-500"
+                                                                            : status === "DELIVERED" || status === "SERVED"
+                                                                            ? "border-purple-500/30 bg-purple-500/10 text-purple-500"
+                                                                            : "border-cyan-500/30 bg-cyan-500/10 text-cyan-500";
+                                                                    return (
+                                                                        <button
+                                                                            key={`${order.tableKey}-${order.id}`}
+                                                                            type="button"
+                                                                            data-testid={`live-order-item-${order.id}`}
+                                                                            onClick={() => setSelectedLiveOrder(order)}
+                                                                            className="w-full py-2 text-left hover:bg-black/5 dark:hover:bg-white/5 rounded-lg px-1.5 transition cursor-pointer"
+                                                                        >
+                                                                            <div className="flex items-start justify-between gap-2">
+                                                                                <div className="min-w-0">
+                                                                                    <p className="truncate text-[11px] font-bold">
+                                                                                        {order.orderNo ? order.orderNo : `#${order.id}`}
+                                                                                    </p>
+                                                                                    {orderTimeLabel ? (
+                                                                                        <p className="theme-muted text-[10px]">
+                                                                                            {orderTimeLabel} · {orderItemQty} {orderItemQty === 1 ? "item" : "items"}
+                                                                                        </p>
+                                                                                    ) : null}
+                                                                                </div>
+                                                                                <div className="flex flex-col items-end gap-1 shrink-0">
+                                                                                    <span className={`inline-flex rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase ${statusTone}`}>
+                                                                                        {status}
+                                                                                    </span>
+                                                                                    <span className={`inline-flex rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                                                                                        payStatus === "PAID" || payStatus === "SUCCESS"
+                                                                                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
+                                                                                            : "border-slate-400/30 bg-slate-500/10 theme-muted"
+                                                                                    }`}>
+                                                                                        {payStatus}
+                                                                                    </span>
+                                                                                </div>
+                                                                            </div>
+                                                                            {orderItems.length > 0 && (
+                                                                                <div className="mt-1 space-y-0.5 text-[10px] theme-muted">
+                                                                                    {orderItems.map((it, idx) => (
+                                                                                        <div key={it.id || idx} className="flex items-center justify-between gap-2">
+                                                                                            <span className="truncate">
+                                                                                                {Number(it.qty || it.quantity || 1)}x {it.itemName || it.name}
+                                                                                            </span>
+                                                                                        </div>
+                                                                                    ))}
+                                                                                </div>
+                                                                            )}
+                                                                            <div className="mt-1 flex items-center justify-between text-[11px]">
+                                                                                <span className="theme-muted text-[10px]">Order Total</span>
+                                                                                <span className="font-bold text-orange-500 tabular-nums">
+                                                                                    {formatReceiptAmount(getReceiptOrderTotal(order))}
+                                                                                </span>
+                                                                            </div>
+                                                                        </button>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 );
                                             })
                                         )}
@@ -3866,6 +4173,118 @@ export default function OwnerLayout() {
                     </div>
                 </div>
             )}
+
+            {/* Long Occupancy Alert Action Dialog */}
+            {occupancyAlertTarget && (
+                <div
+                    className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
+                    onClick={() => !acknowledgingAlert && setOccupancyAlertTarget(null)}
+                >
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="long-occupancy-dialog-title"
+                        className="w-full max-w-md rounded-2xl border border-red-500/30 bg-[color:var(--app-surface-1)] p-5 shadow-2xl text-[color:var(--app-text)] space-y-4"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-start justify-between gap-3">
+                            <div>
+                                <div className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-red-500">
+                                    <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
+                                    Long Occupancy Alert
+                                </div>
+                                <h3 id="long-occupancy-dialog-title" className="mt-1.5 text-base font-bold">
+                                    Table {occupancyAlertTarget.tableNo}
+                                </h3>
+                                <p className="text-xs text-[color:var(--app-muted)] mt-0.5">
+                                    Occupied for{" "}
+                                    <strong className="text-red-500">
+                                        {occupancyAlertTarget.occupiedFor || `${occupancyAlertTarget.occupiedMinutes || 90}+ mins`}
+                                    </strong>
+                                    {Array.isArray(occupancyAlertTarget.activeOrders) && occupancyAlertTarget.activeOrders.length > 0
+                                        ? ` • ${occupancyAlertTarget.activeOrders.length} active order(s)`
+                                        : ""}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => !acknowledgingAlert && setOccupancyAlertTarget(null)}
+                                className="rounded-lg p-1 text-[color:var(--app-muted)] hover:bg-[color:var(--app-surface-2)]"
+                                aria-label="Close long occupancy dialog"
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        {occupancyAlertError && (
+                            <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-500 font-medium">
+                                {occupancyAlertError}
+                            </div>
+                        )}
+
+                        <div className="space-y-2.5">
+                            <button
+                                type="button"
+                                disabled={acknowledgingAlert}
+                                onClick={() => handleContinueTable(occupancyAlertTarget)}
+                                className="w-full rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-left hover:bg-emerald-500/20 transition cursor-pointer disabled:opacity-50"
+                            >
+                                <p className="text-xs font-bold text-emerald-500">
+                                    {acknowledgingAlert ? "Acknowledging..." : "Continue Table"}
+                                </p>
+                                <p className="mt-0.5 text-[11px] text-[color:var(--app-muted)]">
+                                    Customer is still at the table. Dismiss this warning while keeping the session, orders, and timer active.
+                                </p>
+                            </button>
+
+                            <button
+                                type="button"
+                                disabled={acknowledgingAlert}
+                                onClick={() => handleFreeFromOccupancyAlert(occupancyAlertTarget)}
+                                className="w-full rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-left hover:bg-red-500/20 transition cursor-pointer disabled:opacity-50"
+                            >
+                                <p className="text-xs font-bold text-red-500">Free Table</p>
+                                <p className="mt-0.5 text-[11px] text-[color:var(--app-muted)]">
+                                    Customer has left. Close the active session and release the table (checks unpaid balances & active orders).
+                                </p>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            <AssignServerModal
+                isOpen={Boolean(assignServerModalTable)}
+                onClose={() => setAssignServerModalTable(null)}
+                table={assignServerModalTable}
+                staffList={staffOverview.users}
+                tables={tableOverview.tables}
+                submitting={Boolean(assigningTableId)}
+                onAssign={async (waiterId) => {
+                    if (!assignServerModalTable) return;
+                    const key = String(assignServerModalTable.assignmentKey || assignServerModalTable.key || `table-id-${assignServerModalTable.id}`);
+                    await assignStaffToTable(key, String(waiterId), assignServerModalTable);
+                    setAssignServerModalTable(null);
+                    await refreshTableOverview();
+                }}
+                onUnassign={async (tbl) => {
+                    const key = String(tbl.assignmentKey || tbl.key || `table-id-${tbl.id}`);
+                    await clearTableAssignment(key, tbl);
+                    setAssignServerModalTable(null);
+                    await refreshTableOverview();
+                }}
+            />
+
+            <TableOrderModal
+                isOpen={Boolean(orderModalTable)}
+                onClose={() => setOrderModalTable(null)}
+                table={orderModalTable}
+                restaurantId={restaurantId}
+                onOpenAssignServer={(tbl) => setAssignServerModalTable(tbl)}
+                onOrderSuccess={async () => {
+                    await refreshTableOverview();
+                }}
+            />
         </div>
     );
 }

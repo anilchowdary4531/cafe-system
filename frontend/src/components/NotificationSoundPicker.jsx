@@ -17,7 +17,13 @@ import {
 } from "../utils/soundPlayer";
 import { showToast } from "../utils/toast";
 
-export default function NotificationSoundPicker({ className = "", defaultExpanded = false, defaultVibrationExpanded = false }) {
+export default function NotificationSoundPicker({
+  className = "",
+  defaultExpanded = false,
+  defaultVibrationExpanded = false,
+  variant = "default",
+}) {
+  const isPaper = variant === "paper";
   const [selectedSound, setSelectedSound] = useState(getActiveSoundConfig());
   const [soundOn, setSoundOn] = useState(isSoundEnabled());
   const [vibrationOn, setVibrationOn] = useState(isVibrationEnabled());
@@ -130,16 +136,36 @@ export default function NotificationSoundPicker({ className = "", defaultExpande
     reader.readAsDataURL(file);
   };
 
+  const sectionWrapperClass = isPaper
+    ? "border-b border-slate-200/80 pb-3 transition-all duration-200"
+    : "rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#18181b] shadow-sm overflow-hidden transition-all duration-200";
+
+  const vibrationSectionWrapperClass = isPaper
+    ? "pt-1 pb-3 transition-all duration-200"
+    : "rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#18181b] shadow-sm overflow-hidden transition-all duration-200";
+
+  const headerRowClass = isPaper
+    ? "py-2.5 flex items-center justify-between gap-3"
+    : "p-4 sm:p-5 flex items-center justify-between";
+
+  const expanderButtonClass = isPaper
+    ? "flex w-full cursor-pointer items-center justify-between py-2 text-xs font-semibold text-[#6B7280] hover:text-[#1F2937] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 rounded-md"
+    : "flex w-full cursor-pointer items-center justify-between px-4 sm:px-5 py-2.5 border-t border-slate-100 dark:border-zinc-800/80 bg-slate-50/50 dark:bg-zinc-900/40 hover:bg-slate-100/60 dark:hover:bg-zinc-800/60 transition text-xs font-semibold text-slate-600 dark:text-slate-400";
+
+  const expandedContentClass = isPaper
+    ? "pt-2.5 pb-1 space-y-3 border-t border-slate-200/60"
+    : "border-t border-slate-100 dark:border-zinc-800 p-4 sm:p-5 space-y-3.5 bg-slate-50/20 dark:bg-zinc-900/20";
+
   return (
-    <div className={`space-y-3 ${className}`}>
+    <div className={`${isPaper ? "space-y-2" : "space-y-3"} ${className}`}>
       {/* SECTION 1: Notification Sound */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#18181b] shadow-sm overflow-hidden transition-all duration-200">
-        <div className="p-4 sm:p-5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition ${
+      <div className={sectionWrapperClass}>
+        <div className={headerRowClass}>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className={`flex ${isPaper ? "h-8 w-8 rounded-lg" : "h-10 w-10 rounded-xl"} shrink-0 items-center justify-center transition ${
               soundOn ? "bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20" : "bg-slate-100 dark:bg-zinc-800 text-slate-400"
             }`}>
-              {soundOn ? <Volume2 size={20} /> : <VolumeX size={20} />}
+              {soundOn ? <Volume2 size={isPaper ? 17 : 20} /> : <VolumeX size={isPaper ? 17 : 20} />}
             </div>
               <div
                 role="button"
@@ -213,7 +239,7 @@ export default function NotificationSoundPicker({ className = "", defaultExpande
           type="button"
           data-testid="customize-sound-control"
           onClick={() => setIsExpanded((prev) => !prev)}
-          className="flex w-full cursor-pointer items-center justify-between px-4 sm:px-5 py-2.5 border-t border-slate-100 dark:border-zinc-800/80 bg-slate-50/50 dark:bg-zinc-900/40 hover:bg-slate-100/60 dark:hover:bg-zinc-800/60 transition text-xs font-semibold text-slate-600 dark:text-slate-400"
+          className={expanderButtonClass}
           aria-expanded={isExpanded}
           aria-controls="notification-sound-customization-content"
           aria-label={`Customize Sound Tone (${selectedSound?.name || "Standard"})`}
@@ -229,7 +255,7 @@ export default function NotificationSoundPicker({ className = "", defaultExpande
 
         {/* Expandable Sound Selector Details */}
         {isExpanded && (
-          <div id="notification-sound-customization-content" data-testid="notification-sound-customization-content" className="border-t border-slate-100 dark:border-zinc-800 p-4 sm:p-5 space-y-3.5 bg-slate-50/20 dark:bg-zinc-900/20">
+          <div id="notification-sound-customization-content" data-testid="notification-sound-customization-content" className={expandedContentClass}>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Select an alert tone below or upload your own custom sound file (.mp3, .wav, .ogg):
             </p>
@@ -306,13 +332,13 @@ export default function NotificationSoundPicker({ className = "", defaultExpande
       </div>
 
       {/* SECTION 2: Notification Vibration (Independent Section Immediately Below) */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#18181b] shadow-sm overflow-hidden transition-all duration-200">
-        <div className="p-4 sm:p-5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition ${
+      <div className={vibrationSectionWrapperClass}>
+        <div className={headerRowClass}>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className={`flex ${isPaper ? "h-8 w-8 rounded-lg" : "h-10 w-10 rounded-xl"} shrink-0 items-center justify-center transition ${
               vibrationOn ? "bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20" : "bg-slate-100 dark:bg-zinc-800 text-slate-400"
             }`}>
-              <Vibrate size={20} className={isVibrating ? "animate-bounce" : ""} />
+              <Vibrate size={isPaper ? 17 : 20} className={isVibrating ? "animate-bounce" : ""} />
             </div>
             <div
               role="button"
@@ -387,7 +413,7 @@ export default function NotificationSoundPicker({ className = "", defaultExpande
           type="button"
           data-testid="customize-vibration-control"
           onClick={() => setIsVibrationExpanded((prev) => !prev)}
-          className="flex w-full cursor-pointer items-center justify-between px-4 sm:px-5 py-2.5 border-t border-slate-100 dark:border-zinc-800/80 bg-slate-50/50 dark:bg-zinc-900/40 hover:bg-slate-100/60 dark:hover:bg-zinc-800/60 transition text-xs font-semibold text-slate-600 dark:text-slate-400"
+          className={expanderButtonClass}
           aria-expanded={isVibrationExpanded}
           aria-controls="notification-vibration-customization-content"
           aria-label={`Customize Vibration Pattern (${VIBRATION_PATTERNS[selectedPattern]?.name || "Default"})`}
@@ -406,7 +432,7 @@ export default function NotificationSoundPicker({ className = "", defaultExpande
           <div
             id="notification-vibration-customization-content"
             data-testid="notification-vibration-customization-content"
-            className="border-t border-slate-100 dark:border-zinc-800 p-4 sm:p-5 space-y-3.5 bg-slate-50/20 dark:bg-zinc-900/20"
+            className={expandedContentClass}
           >
             {/* Optional Vibration Pattern Selector */}
             {vibrationOn && (

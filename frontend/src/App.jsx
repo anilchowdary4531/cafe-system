@@ -73,6 +73,12 @@ import OwnerPayLater from "./pages/admin/OwnerPayLater";
 import OwnerInventory from "./pages/admin/OwnerInventory";
 import OwnerShiftManager from "./pages/admin/OwnerShiftManager";
 import OwnerReports from "./pages/admin/OwnerReports";
+import SeniorChefDashboard from "./pages/kitchen/SeniorChefDashboard";
+import KitchenSettings from "./pages/kitchen/KitchenSettings";
+import KitchenOrders from "./pages/kitchen/KitchenOrders";
+import KitchenTables from "./pages/kitchen/KitchenTables";
+import KitchenInventory from "./pages/kitchen/KitchenInventory";
+import KitchenReservations from "./pages/kitchen/KitchenReservations";
 import OwnerAuditLogs from "./pages/admin/OwnerAuditLogs";
 import OwnerCustomerManager from "./pages/admin/OwnerCustomerManager";
 import OwnerCustomerDetail from "./pages/admin/OwnerCustomerDetail";
@@ -416,9 +422,57 @@ export default function App() {
                     />
 
                     <Route
+                        path="/kitchen/dashboard"
+                        element={
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]} requireSeniorChef>
+                                <SeniorChefDashboard />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/kitchen/settings"
+                        element={
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]} requireSeniorChef>
+                                <KitchenSettings />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/kitchen/orders"
+                        element={
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]} requireSeniorChef>
+                                <KitchenOrders />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/kitchen/tables"
+                        element={
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]} requireSeniorChef>
+                                <KitchenTables />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/kitchen/inventory"
+                        element={
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]} requireSeniorChef>
+                                <KitchenInventory />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/kitchen/reservations"
+                        element={
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]} requireSeniorChef>
+                                <KitchenReservations />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
                         path="/kitchen"
                         element={
-                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]}>
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]} requireSeniorChef>
                                 <Kitchen />
                             </ProtectedRoute>
                         }
@@ -426,7 +480,7 @@ export default function App() {
                     <Route
                         path="/kitchen/history"
                         element={
-                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]}>
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]} requireSeniorChef>
                                 <Kitchen />
                             </ProtectedRoute>
                         }
@@ -434,7 +488,7 @@ export default function App() {
                     <Route
                         path="/kitchen/profile"
                         element={
-                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]}>
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]} requireSeniorChef>
                                 <Kitchen />
                             </ProtectedRoute>
                         }
@@ -442,7 +496,15 @@ export default function App() {
                     <Route
                         path="/kitchen/notifications"
                         element={
-                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]}>
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]} requireSeniorChef>
+                                <Kitchen />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/kitchen/print-failures"
+                        element={
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]} requireSeniorChef>
                                 <Kitchen />
                             </ProtectedRoute>
                         }
@@ -457,6 +519,14 @@ export default function App() {
                     />
                     <Route
                         path="/kitchen/chef/:chefId/history"
+                        element={
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]}>
+                                <KitchenChefDetail />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/kitchen/chef/:chefId/settings"
                         element={
                             <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "CHEF"]}>
                                 <KitchenChefDetail />
@@ -507,6 +577,22 @@ export default function App() {
 
                     <Route
                         path="/server"
+                        element={
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "WAITER", "CASHIER"]}>
+                                <Server />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/server/history"
+                        element={
+                            <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "WAITER", "CASHIER"]}>
+                                <Server />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/server/settings"
                         element={
                             <ProtectedRoute roles={["SUPER_ADMIN", "OWNER", "MANAGER", "WAITER", "CASHIER"]}>
                                 <Server />

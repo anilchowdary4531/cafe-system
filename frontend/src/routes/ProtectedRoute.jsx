@@ -1,13 +1,13 @@
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { resolveEffectiveStaffRole } from "../utils/staffRole";
+import { resolveEffectiveStaffRole, isSeniorChef } from "../utils/staffRole";
 import {
     getActiveStaffSession,
     isStaffOfflineGracePeriodExpired,
     clearStaffSession,
 } from "../utils/staffSessionStorage";
 
-export default function ProtectedRoute({ children, role, roles }) {
+export default function ProtectedRoute({ children, role, roles, requireSeniorChef = false }) {
     const { user, staffToken } = useAuth();
     const location = useLocation();
 
@@ -48,6 +48,14 @@ export default function ProtectedRoute({ children, role, roles }) {
         if (!isAllowed) {
             return <Navigate to="/" replace state={{ from: location }} />;
         }
+    }
+
+    if (requireSeniorChef && !isSeniorChef(activeUser?.role, activeUser?.designation)) {
+        const userRole = resolveEffectiveStaffRole(activeUser?.role, activeUser?.designation);
+        if (userRole === "CHEF" && activeUser?.id) {
+            return <Navigate to={`/kitchen/chef/${activeUser.id}`} replace state={{ from: location }} />;
+        }
+        return <Navigate to="/" replace state={{ from: location }} />;
     }
 
     return children;

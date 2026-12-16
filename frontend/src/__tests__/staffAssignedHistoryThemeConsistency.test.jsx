@@ -269,5 +269,52 @@ describe("Staff Work & History Tabs Theme Consistency Suite", () => {
       expect(tabs[0]).toHaveAttribute("aria-selected", "true");
       expect(tabs[1]).toHaveAttribute("aria-selected", "false");
     });
+
+    it("supports iconOnly mode with accessible labels, titles, visible count badges, and focus rings", () => {
+      render(
+        <StaffWorkHistoryTabs
+          designation="SENIOR_CHEF"
+          activeTab="KDS"
+          iconOnly
+          tabs={[
+            {
+              id: "KDS",
+              label: "Command Center",
+              ariaLabel: "Command Center",
+              title: "Command Center",
+              icon: Zap,
+              badge: 7,
+              testId: "tab-command-center",
+            },
+            {
+              id: "HISTORY",
+              label: "History",
+              ariaLabel: "History",
+              title: "History",
+              icon: History,
+              badge: 19,
+              testId: "tab-kitchen-history",
+            },
+          ]}
+        />
+      );
+
+      const ccTab = screen.getByTestId("tab-command-center");
+      const histTab = screen.getByTestId("tab-kitchen-history");
+
+      expect(ccTab).not.toHaveTextContent(/Command Center/i);
+      expect(ccTab).toHaveAttribute("aria-label", "Command Center");
+      expect(ccTab).toHaveAttribute("title", "Command Center");
+      expect(ccTab).toHaveTextContent("7");
+      expect(ccTab.className).toContain("bg-amber-600");
+      expect(ccTab.className).toContain("focus-visible:ring-2");
+
+      expect(histTab).not.toHaveTextContent(/History/i);
+      expect(histTab).toHaveAttribute("aria-label", "History");
+      expect(histTab).toHaveAttribute("title", "History");
+      expect(histTab).toHaveTextContent("19");
+      expect(histTab.className).toContain("bg-white");
+      expect(histTab.className).toContain("focus-visible:ring-2");
+    });
   });
 });

@@ -211,16 +211,11 @@ describe("Server Station Navbar — History & Notifications Icon-Only Buttons", 
     });
   });
 
-  it("6. Settings button is icon-only, accessible with title and aria-label", async () => {
+  it("6. Settings button is removed from the top-right toolbar", async () => {
     renderServer();
 
-    const settingsBtn = screen.getByTestId("server-settings-btn");
-    expect(settingsBtn).toBeInTheDocument();
-    expect(settingsBtn).toHaveAttribute("title", "Settings");
-    expect(settingsBtn).toHaveAttribute("aria-label", "Settings");
-    expect(settingsBtn.className).toContain("w-8");
-    expect(settingsBtn.className).toContain("h-8");
-    expect(settingsBtn.querySelector("svg")).not.toBeNull();
+    expect(screen.queryByTestId("server-settings-btn")).not.toBeInTheDocument();
+    expect(screen.getByTestId("server-profile-btn")).toBeInTheDocument();
   });
 
   it("7. Ready to Distribute button is compact icon button with badge count and tooltip", async () => {

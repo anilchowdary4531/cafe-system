@@ -3,7 +3,7 @@ import { Server as SocketIOServer } from "socket.io";
 import { createOrderByStaff, updateOrderStatus } from "../services/orderService.js";
 import { createAndDispatchNotification } from "../services/notificationService.js";
 import { RECIPIENT_TYPES, NOTIFICATION_TYPES } from "../constants/notificationTypes.js";
-import { dispatchKotPrint } from "../services/kotService.js";
+import { autoPrintKotsIfEnabled } from "../services/kotService.js";
 import { getPhoneVariants } from "../services/phoneService.js";
 import { inferRoleFromDesignation } from "../services/staffSessionService.js";
 
@@ -444,25 +444,34 @@ export const initRealtime = ({ app, prisma, allowedOrigins = [], isOriginAllowed
       io.to(`restaurant:${rid}`).emit("new_order", order);
     }
 
-    // Broadcast station KOTs to kitchen & trigger thermal print dispatch
-    const kots = Array.isArray(order?.kots) ? order.kots : [];
+    // Broadcast station KOTs to kitchen & trigger thermal print dispatch when Print-Based Serving Mode is enabled
+    const rawKots = Array.isArray(order?.kots) ? order.kots : [];
+    const kots = rawKots.map((kot) => ({
+      ...kot,
+      tableId: kot.tableId || order.tableId || order.tableSession?.tableId || null,
+      section: kot.section || order.tableSession?.table?.section || null,
+      order: kot.order || {
+        id: order.id,
+        orderNo: order.orderNo,
+        orderSource: order.orderSource,
+        fulfillment: order.fulfillment,
+        tableNo: order.tableNo,
+        notes: order.notes,
+      },
+    }));
     for (const kot of kots) {
       chain.emit("kot:created", kot);
       if (io) {
-        io.to(`restaurant_${rid}`).emit("kot:created", kot);
-        io.to(`restaurant:${rid}`).emit("kot:created", kot);
+        io.to(restaurantRoom(rid)).emit("kot:created", kot);
       }
-      dispatchKotPrint({ prisma, kotId: kot.id })
-        .then((res) => {
-          if (res?.kot) {
-            chain.emit("kot:printed", res.kot);
-            if (io) {
-              io.to(`restaurant_${rid}`).emit("kot:printed", res.kot);
-              io.to(`restaurant:${rid}`).emit("kot:printed", res.kot);
-            }
-          }
-        })
-        .catch(() => {});
+    }
+    if (kots.length > 0) {
+      autoPrintKotsIfEnabled({
+        prisma,
+        restaurantId: rid,
+        kots,
+        realtime: { io, staff },
+      }).catch(() => {});
     }
 
     // Dispatch notification to DB & realtime notification event for restaurant/owner
@@ -539,6 +548,22 @@ export const initRealtime = ({ app, prisma, allowedOrigins = [], isOriginAllowed
     }
   };
 
+  const emitOrderCancelled = (payload) => {
+    const rid = Number(payload?.restaurantId || 0);
+    if (!rid) return;
+    staff.to(restaurantRoom(rid)).emit("order:cancelled", payload);
+    staff.to(`restaurant_${rid}`).emit("order:cancelled", payload);
+    staff.to(`kitchen:${rid}`).emit("order:cancelled", payload);
+    staff.to(`kitchen_${rid}`).emit("order:cancelled", payload);
+    if (io) {
+      io.to(`restaurant_${rid}`).emit("order:cancelled", payload);
+      io.to(`restaurant:${rid}`).emit("order:cancelled", payload);
+      if (payload?.tableSessionId) {
+        io.to(`session_${payload.tableSessionId}`).emit("order:cancelled", payload);
+      }
+    }
+  };
+
   const emitTableSessionUpdated = (session) => {
     const rid = Number(session?.restaurantId || 0);
     if (!rid) return;
@@ -600,6 +625,7 @@ export const initRealtime = ({ app, prisma, allowedOrigins = [], isOriginAllowed
     presenceManager,
     emitOrderCreated,
     emitOrderUpdated,
+    emitOrderCancelled,
     emitTableSessionUpdated,
     emitTableAssignmentUpdated,
     emitReservationUpdated,

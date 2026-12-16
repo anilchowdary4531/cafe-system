@@ -975,7 +975,35 @@ export default function OwnerStaff() {
     const inactiveCount = useMemo(() => users.length - activeCount, [users.length, activeCount]);
 
     return (
-        <section data-testid="owner-staff" className="space-y-5 pb-12">
+        <section data-testid="owner-staff" className="space-y-4 pb-12">
+            {/* Page Heading & Primary Action */}
+            <header className="pb-3 border-b border-[color:var(--app-border)]/50">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-3">
+                        <OwnerMenuButton />
+                        <div>
+                            <h4 className="text-xl font-bold flex items-center gap-2 text-[#1C1917] tracking-tight sm:text-2xl">
+                                <Users size={22} className="text-[#F97316]" />
+                                Staff Directory & Access
+                            </h4>
+                            <p className="text-xs font-medium text-[#57534E]">
+                                {restaurantName} &bull; {users.length} total staff &bull; {activeCount} active
+                            </p>
+                        </div>
+                    </div>
+
+                    {/* Add Staff Toggle */}
+                    <button
+                        type="button"
+                        onClick={() => setShowAddStaffForm((prev) => !prev)}
+                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#F97316] hover:bg-[#EA580C] active:bg-[#C2410C] px-4 py-2 text-xs font-bold text-white shadow-md transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#F97316]/40"
+                    >
+                        <UserPlus size={15} />
+                        <span>{showAddStaffForm ? "Hide Form" : "Add Staff"}</span>
+                    </button>
+                </div>
+            </header>
+
             <StaffSubNav />
 
             {/* Error Notification */}
@@ -1202,31 +1230,6 @@ export default function OwnerStaff() {
 
             {/* Staff Directory Controls & KPI Header */}
             <article className="space-y-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex items-center gap-3">
-                        <OwnerMenuButton />
-                        <div>
-                            <h4 className="text-xl font-bold flex items-center gap-2 text-[#1C1917] tracking-tight">
-                                <Users size={22} className="text-[#F97316]" />
-                                Staff Directory & Access
-                            </h4>
-                            <p className="text-xs font-medium text-[#57534E]">
-                                {restaurantName} &bull; {users.length} total staff &bull; {activeCount} active
-                            </p>
-                        </div>
-                    </div>
-
-                    {/* Add Staff Toggle */}
-                    <button
-                        type="button"
-                        onClick={() => setShowAddStaffForm((prev) => !prev)}
-                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#F97316] hover:bg-[#EA580C] active:bg-[#C2410C] px-4 py-2 text-xs font-bold text-white shadow-md transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#F97316]/40"
-                    >
-                        <UserPlus size={15} />
-                        <span>{showAddStaffForm ? "Hide Form" : "Add Staff"}</span>
-                    </button>
-                </div>
-
                 {/* Compact Overview Row */}
                 <div className="grid grid-cols-3 gap-3" data-testid="staff-overview-row">
                     <div className="rounded-xl border border-[#E7E5E4] bg-white px-3.5 py-2.5 shadow-2xs">

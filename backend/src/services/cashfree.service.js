@@ -31,6 +31,44 @@ export const getPaymentMetrics = () => {
   };
 };
 
+const createGatewayError = (message, statusCode = 502, code = "CASHFREE_ERROR") => {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  error.code = code;
+  return error;
+};
+
+const mapTransportError = (err) => {
+  const rawMsg = String(err?.message || "").toLowerCase();
+  const causeCode = String(err?.cause?.code || err?.code || "").toUpperCase();
+  const name = String(err?.name || "");
+
+  if (name === "TimeoutError" || name === "AbortError" || causeCode === "ETIMEDOUT" || rawMsg.includes("timeout")) {
+    return createGatewayError(
+      "Payment gateway request timed out. Please try again.",
+      504,
+      "CASHFREE_TIMEOUT"
+    );
+  }
+
+  if (
+    rawMsg === "fetch failed" ||
+    rawMsg.includes("fetch failed") ||
+    causeCode === "ENOTFOUND" ||
+    causeCode === "ECONNREFUSED" ||
+    causeCode === "EAI_AGAIN" ||
+    causeCode === "ECONNRESET"
+  ) {
+    return createGatewayError(
+      "Unable to reach the online payment gateway. Please try again or pay at the counter.",
+      503,
+      "CASHFREE_UNREACHABLE"
+    );
+  }
+
+  return null;
+};
+
 /**
  * Service to interact with Cashfree Payment Gateway SDK
  */
@@ -48,6 +86,13 @@ export const createCashfreePaymentSession = async ({
   orderNote = "Have good food!",
 }) => {
   const cfConfig = initCashfree();
+  if (!cfConfig.isConfigured) {
+    throw createGatewayError(
+      "Online payment gateway is not configured. Please pay by Cash or Wallet.",
+      503,
+      "CASHFREE_NOT_CONFIGURED"
+    );
+  }
   const cashfree = getCashfreeInstance();
 
   const formattedOrderId = String(orderId).trim();
@@ -157,12 +202,41 @@ export const createCashfreePaymentSession = async ({
       const response = await cashfree.PGCreateOrder(CASHFREE_API_VERSION, orderPayload);
       data = response?.data || response;
     } catch (sdkErr) {
+      const sdkStatus = Number(sdkErr?.response?.status || 0);
+      const sdkMessage = String(sdkErr?.response?.data?.message || sdkErr?.message || "");
+
+      if (sdkStatus === 401 || sdkStatus === 403) {
+        console.error(`[CashfreeService] Cashfree authentication failed (${sdkStatus}) for env=${cfConfig.env}, clientId=${cfConfig.clientIdMasked}`);
+        throw createGatewayError(
+          "Online payment gateway authentication failed. Please contact the restaurant or pay at the counter.",
+          502,
+          "CASHFREE_AUTH_FAILED"
+        );
+      }
+
+      if (sdkStatus >= 400 && sdkStatus < 500 && !sdkMessage.toLowerCase().includes("vendor")) {
+        throw createGatewayError(
+          sdkMessage || "Invalid payment session request.",
+          400,
+          "CASHFREE_BAD_REQUEST"
+        );
+      }
+
       console.warn("[CashfreeService] SDK call warning, falling back to REST HTTP call...", sdkErr.message);
-      let httpRes = await fetch(`${baseUrl}/orders`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(orderPayload),
-      });
+      let httpRes;
+      try {
+        httpRes = await fetch(`${baseUrl}/orders`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(orderPayload),
+          signal: AbortSignal.timeout(10000),
+        });
+      } catch (fetchErr) {
+        const mapped = mapTransportError(fetchErr);
+        console.error("[CashfreeService] REST transport error:", fetchErr?.message, fetchErr?.cause?.code || "");
+        throw mapped || fetchErr;
+      }
+
       data = await httpRes.json();
 
       // If vendor is not registered in Cashfree Easy Split, retry without order_splits
@@ -170,17 +244,28 @@ export const createCashfreePaymentSession = async ({
         console.warn("[CashfreeService] Vendor not found on Cashfree. Retrying without order_splits...");
         const fallbackPayload = { ...orderPayload };
         delete fallbackPayload.order_splits;
-        const retryRes = await fetch(`${baseUrl}/orders`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(fallbackPayload),
-        });
-        data = await retryRes.json();
+        try {
+          const retryRes = await fetch(`${baseUrl}/orders`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(fallbackPayload),
+            signal: AbortSignal.timeout(10000),
+          });
+          data = await retryRes.json();
+        } catch (retryFetchErr) {
+          const mapped = mapTransportError(retryFetchErr);
+          console.error("[CashfreeService] REST retry transport error:", retryFetchErr?.message, retryFetchErr?.cause?.code || "");
+          throw mapped || retryFetchErr;
+        }
       }
     }
 
     if (!data?.payment_session_id) {
-      throw new Error(data?.message || "Cashfree did not return a valid payment_session_id");
+      throw createGatewayError(
+        data?.message || "Payment gateway returned an invalid session response. Please try again.",
+        502,
+        "CASHFREE_INVALID_RESPONSE"
+      );
     }
 
     incrementMetric("ordersCreated");
@@ -202,6 +287,15 @@ export const createCashfreePaymentSession = async ({
       },
     };
   } catch (err) {
+    if (err?.statusCode) {
+      console.error("[CashfreeService] Error creating order session:", err.message, { code: err.code, statusCode: err.statusCode });
+      throw err;
+    }
+    const mapped = mapTransportError(err);
+    if (mapped) {
+      console.error("[CashfreeService] Transport error creating order session:", err.message, mapped.code);
+      throw mapped;
+    }
     const errorMsg = err?.response?.data?.message || err?.message || "Cashfree PG order creation failed";
     console.error("[CashfreeService] Error creating order session:", errorMsg, err?.response?.data || err);
     throw new Error(errorMsg);

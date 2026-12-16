@@ -278,9 +278,11 @@ export default function CheckoutPrompt({ open, onClose, cart, clearCart, redirec
     const previewRequestIdRef = useRef(0);
 
     let routeSlug = "";
+    let routeTable = "";
     try {
         const routeParams = useParams();
         routeSlug = routeParams?.slug || "";
+        routeTable = routeParams?.table || "";
     } catch {
         // no router context
     }
@@ -317,7 +319,8 @@ export default function CheckoutPrompt({ open, onClose, cart, clearCart, redirec
         [addressData]
     );
 
-    const isTableOrder = Boolean(String(tableChoice || restaurantContext?.tableNo || "").trim());
+    const effectiveTableNo = String(tableChoice || restaurantContext?.tableNo || routeTable || "").trim();
+    const isTableOrder = Boolean(effectiveTableNo);
     const isOnlineOrder = !isTableOrder;
     const selectedFulfillment = isOnlineOrder ? normalizeFulfillment(fulfillment) : "dinein";
 
@@ -425,15 +428,16 @@ export default function CheckoutPrompt({ open, onClose, cart, clearCart, redirec
         setHasExistingName(Boolean(customer?.name));
         setEmail(customer?.email || "");
         setPhone(customer?.phone || "");
-        setTableChoice(String(restaurantContext?.tableNo || ""));
-        setOtpStep(customerToken || !String(restaurantContext?.tableNo || "").trim() ? "ready" : "phone");
+        const initialTable = String(restaurantContext?.tableNo || routeTable || "").trim();
+        setTableChoice(initialTable);
+        setOtpStep(customerToken || initialTable ? "ready" : "phone");
         setOtp("");
         setOtpExpiresAt(null);
         setDevOtp("");
         setShowOptionalDetails(false);
         setNotes("");
         setAddressMode(customerToken ? "saved" : "manual");
-        setFulfillment(String(restaurantContext?.tableNo || "").trim() ? "dinein" : "pickup");
+        setFulfillment(initialTable ? "dinein" : "pickup");
         setSelectedAddressId("");
         setManualAddress("");
         setPaymentMethod("UPI");
@@ -444,7 +448,7 @@ export default function CheckoutPrompt({ open, onClose, cart, clearCart, redirec
         setPlacedOrder(null);
         setError("");
         setSuccess("");
-    }, [open, restaurantContext?.tableNo, restaurantContext?.slug, customer?.name, customer?.email, customer?.phone, customerToken]);
+    }, [open, restaurantContext?.tableNo, routeTable, restaurantContext?.slug, customer?.name, customer?.email, customer?.phone, customerToken]);
 
     useEffect(() => {
         if (!open || !customerToken || addressMode !== "saved" || !savedAddresses.length) return;
@@ -600,19 +604,29 @@ export default function CheckoutPrompt({ open, onClose, cart, clearCart, redirec
     };
 
     const handleSubmit = async () => {
-        const tableNo = String(tableChoice || restaurantContext?.tableNo || "").trim();
+        if (submitting) return;
+        const tableNo = String(tableChoice || restaurantContext?.tableNo || routeTable || "").trim();
         const normalizedPhone = String(phone || customer?.phone || "").trim();
         const normalizedName = String(customerName || customer?.name || "").trim();
         const normalizedEmail = String(email || customer?.email || "").trim();
+        const isDineInCheckout = selectedFulfillment === "dinein" || Boolean(tableNo);
 
         if (previewLoading) {
             setError("Calculating bill. Please wait a moment...");
             return;
         }
 
-        if (isOnlineOrder && !normalizedPhone) {
+        if (!isDineInCheckout && !normalizedPhone) {
             setError("Phone number is required to continue.");
             return;
+        }
+
+        if (normalizedPhone && !normalizedPhone.includes("@")) {
+            const phoneDigits = normalizedPhone.replace(/[^\d]/g, "");
+            if (/[a-zA-Z]/.test(normalizedPhone) || phoneDigits.length < 7) {
+                setError("Please enter a valid mobile number.");
+                return;
+            }
         }
 
         if (!slug) {
@@ -635,8 +649,8 @@ export default function CheckoutPrompt({ open, onClose, cart, clearCart, redirec
             setError("");
             setSuccess("");
 
-            // Enforce OTP login for pickup/delivery guests; table orders can proceed without login.
-            if (!customerToken && isOnlineOrder) {
+            // Enforce OTP login for pickup/delivery guests; table/dine-in orders can proceed without login.
+            if (!customerToken && isOnlineOrder && !isDineInCheckout) {
                 if (otpStep === "phone") {
                     await requestOtp(normalizedPhone);
                     return;
@@ -895,11 +909,27 @@ export default function CheckoutPrompt({ open, onClose, cart, clearCart, redirec
                 return;
             } catch (pgErr) {
                 console.error("Cashfree PG Order Creation Error:", pgErr?.response?.data || pgErr);
-                setError(
-                    pgErr?.response?.data?.message ||
-                    pgErr?.message ||
-                    "Cashfree Gateway Unavailable. Please check API credentials or try Cash on Pickup."
-                );
+                const backendMsg = String(pgErr?.response?.data?.message || "").trim();
+                const rawErrMsg = String(pgErr?.message || "").trim();
+                const isNetworkDown =
+                    !pgErr?.response &&
+                    (pgErr?.code === "ERR_NETWORK" || rawErrMsg.toLowerCase() === "network error");
+                const isTimeout =
+                    pgErr?.code === "ECONNABORTED" ||
+                    pgErr?.response?.status === 504 ||
+                    rawErrMsg.toLowerCase().includes("timeout");
+
+                if (isNetworkDown) {
+                    setError("Unable to connect to the server. Please check your connection and try again.");
+                } else if (isTimeout) {
+                    setError("Payment request timed out. Please try again.");
+                } else if (backendMsg && backendMsg.toLowerCase() !== "fetch failed") {
+                    setError(backendMsg);
+                } else if (rawErrMsg && rawErrMsg.toLowerCase() !== "fetch failed") {
+                    setError(rawErrMsg);
+                } else {
+                    setError("Online payment gateway is temporarily unavailable. Please retry or pay at the counter.");
+                }
                 setSubmitting(false);
                 return;
             }

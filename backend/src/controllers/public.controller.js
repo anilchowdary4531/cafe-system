@@ -2,7 +2,7 @@ import { prisma } from '../config/prisma.js';
 import { createAndDispatchNotification } from '../services/notificationService.js';
 import { RECIPIENT_TYPES, NOTIFICATION_TYPES } from '../constants/notificationTypes.js';
 import { getOrCreateActiveSession, recalculateSessionTotals } from '../services/tableSessionService.js';
-import { createKotsForOrder, dispatchKotPrint } from '../services/kotService.js';
+import { createKotsForOrder, autoPrintKotsIfEnabled } from '../services/kotService.js';
 import { calculateBill } from '../services/billingService.js';
 
 // 🔢 ORDER NUMBER
@@ -234,25 +234,51 @@ export async function placeCustomerOrder(req, reply) {
 
     // 🔥 REAL-TIME SOCKET EMIT & NOTIFICATIONS
     const io = req.server.io;
+    const staff = req.server.staff || (typeof io?.of === "function" ? io.of("/staff") : null);
 
-    if (io) {
-        const restRoom1 = `restaurant_${restaurant.id}`;
+    if (io || staff) {
         const restRoom2 = `restaurant:${restaurant.id}`;
+        const restRoom1 = `restaurant_${restaurant.id}`;
 
-        io.to(restRoom1).emit("new_order", order);
-        io.to(restRoom2).emit("new_order", order);
-        io.to(restRoom1).emit("order:created", order);
-        io.to(restRoom2).emit("order:created", order);
-
-        if (Array.isArray(order.kots)) {
-            for (const kot of order.kots) {
-                io.to(restRoom1).emit("kot:created", kot);
-                io.to(restRoom2).emit("kot:created", kot);
-                dispatchKotPrint({ prisma, kotId: kot.id }).catch(() => {});
-            }
+        if (io) {
+            io.to(restRoom2).emit("new_order", order);
+            io.to(restRoom2).emit("order:created", order);
+        }
+        if (staff) {
+            staff.to(restRoom2).emit("order:created", order);
         }
 
-        if (updatedSession && targetTable) {
+        if (Array.isArray(order.kots)) {
+            const enrichedKots = order.kots.map((kot) => ({
+                ...kot,
+                tableId: kot.tableId || order.tableId || order.tableSession?.tableId || targetTable?.id || null,
+                section: kot.section || order.tableSession?.table?.section || targetTable?.section || null,
+                order: kot.order || {
+                    id: order.id,
+                    orderNo: order.orderNo,
+                    orderSource: order.orderSource,
+                    fulfillment: order.fulfillment,
+                    tableNo: order.tableNo,
+                    notes: order.notes,
+                },
+            }));
+            for (const kot of enrichedKots) {
+                if (io) {
+                    io.to(restRoom2).emit("kot:created", kot);
+                }
+                if (staff) {
+                    staff.to(restRoom2).emit("kot:created", kot);
+                }
+            }
+            autoPrintKotsIfEnabled({
+                prisma,
+                restaurantId: restaurant.id,
+                kots: enrichedKots,
+                realtime: { io, staff },
+            }).catch(() => {});
+        }
+
+        if (io && updatedSession && targetTable) {
             io.to(restRoom1).emit("table:session_updated", updatedSession);
             io.to(restRoom2).emit("table:session_updated", updatedSession);
             io.to(restRoom1).emit("table:updated", { tableId: targetTable.id, status: updatedSession.status });

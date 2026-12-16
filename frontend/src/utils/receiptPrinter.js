@@ -251,3 +251,108 @@ export const printReceiptWindow = ({ markup, onBlocked } = {}) => {
         return false;
     }
 };
+
+/**
+ * Builds compact 80mm kitchen order slip markup for Print-Based Order Serving Mode.
+ * Printing never mutates preparation or delivery statuses.
+ */
+export const buildKitchenSlipMarkup = ({ restaurantName = "Tiffzy", kot = {}, order = null } = {}) => {
+    const safeRestaurant = escapeReceiptText(restaurantName || "Tiffzy");
+    const orderNo = escapeReceiptText(order?.orderNo || kot?.order?.orderNo || kot?.orderId || "N/A");
+    const kotNo = escapeReceiptText(kot?.kotNo || `KOT-${kot?.id || ""}`);
+    const tableNo = escapeReceiptText(kot?.tableNo || order?.tableNo || "Takeaway / Counter");
+    const createdAt = kot?.createdAt || order?.createdAt || new Date().toISOString();
+    const dateTimeLabel = escapeReceiptText(
+        new Date(createdAt).toLocaleString("en-IN", {
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+        })
+    );
+    const items = Array.isArray(kot?.items) ? kot.items : [];
+    const itemsHtml = items
+        .map((item) => {
+            const name = escapeReceiptText(item.itemName || item.name || "Item");
+            const qty = Number(item.qty || item.quantity || 1);
+            const status = escapeReceiptText(String(item.status || "PENDING").toUpperCase());
+            const variant = item.variantName ? `<div class="sub">Size: ${escapeReceiptText(item.variantName)}</div>` : "";
+            const modifiers = Array.isArray(item.selectedModifiers) && item.selectedModifiers.length > 0
+                ? `<div class="sub">+ ${item.selectedModifiers.map((m) => escapeReceiptText(typeof m === "string" ? m : m?.name || m?.modifierName || "")).filter(Boolean).join(", ")}</div>`
+                : "";
+            const notes = item.notes ? `<div class="note">Note: ${escapeReceiptText(item.notes)}</div>` : "";
+            return `
+        <tr>
+          <td>
+            <div class="item-title">${qty}x ${name}</div>
+            ${variant}${modifiers}${notes}
+          </td>
+          <td class="status-cell">${status}</td>
+        </tr>`;
+        })
+        .join("");
+
+    const orderNotes = kot?.notes || order?.notes
+        ? `<div class="order-notes"><strong>Instructions:</strong> ${escapeReceiptText(kot?.notes || order?.notes)}</div>`
+        : "";
+
+    return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Kitchen Slip ${kotNo}</title>
+  <style>
+    * { box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    body { margin: 0; padding: 12px; background: #fff; color: #111; }
+    .slip { width: 320px; margin: 0 auto; border: 1px dashed #999; padding: 12px; }
+    .header { text-align: center; border-bottom: 1px dashed #999; padding-bottom: 8px; margin-bottom: 8px; }
+    .rest { font-size: 14px; font-weight: 800; text-transform: uppercase; }
+    .kot-no { font-size: 18px; font-weight: 900; margin-top: 2px; }
+    .meta { font-size: 11px; line-height: 1.5; border-bottom: 1px dashed #999; padding-bottom: 8px; margin-bottom: 8px; }
+    .meta-row { display: flex; justify-content: space-between; gap: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    th { text-align: left; border-bottom: 1px solid #ccc; padding-bottom: 4px; font-size: 10px; text-transform: uppercase; }
+    th.right, td.status-cell { text-align: right; vertical-align: top; white-space: nowrap; font-weight: 700; font-size: 10px; }
+    td { padding: 5px 0; border-bottom: 1px dotted #ddd; }
+    .item-title { font-weight: 700; font-size: 12px; }
+    .sub { font-size: 10px; color: #444; margin-top: 1px; }
+    .note { font-size: 10px; font-style: italic; color: #222; margin-top: 2px; }
+    .order-notes { margin-top: 8px; padding-top: 6px; border-top: 1px dashed #999; font-size: 11px; }
+    .footer { text-align: center; font-size: 10px; color: #666; margin-top: 10px; }
+    @media print {
+      body { padding: 0; }
+      .slip { border: none; width: 100%; padding: 4px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="slip">
+    <div class="header">
+      <div class="rest">${safeRestaurant}</div>
+      <div class="kot-no">${kotNo}</div>
+    </div>
+    <div class="meta">
+      <div class="meta-row"><span><strong>Order:</strong> #${orderNo}</span><span><strong>Table:</strong> ${tableNo}</span></div>
+      <div class="meta-row"><span><strong>Date/Time:</strong> ${dateTimeLabel}</span></div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Item &amp; Qty</th>
+          <th class="right">Prep Status</th>
+        </tr>
+      </thead>
+      <tbody>${itemsHtml}</tbody>
+    </table>
+    ${orderNotes}
+    <div class="footer">Kitchen Order Serving Slip • Tiffzy</div>
+  </div>
+</body>
+</html>`;
+};
+
+export const printKitchenSlipWindow = ({ restaurantName, kot, order, onBlocked } = {}) => {
+    const markup = buildKitchenSlipMarkup({ restaurantName, kot, order });
+    return printReceiptWindow({ markup, onBlocked });
+};

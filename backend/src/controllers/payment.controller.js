@@ -171,7 +171,11 @@ export const buildPaymentController = ({ prisma, realtime = null, fetchImpl } = 
     } catch (err) {
       console.error("[PaymentController] createOrder Error:", err);
 
-      const message = err.message || "Failed to create payment order session";
+      const rawMessage = err.message || "Failed to create payment order session";
+      const isFetchFailed = String(rawMessage).toLowerCase().includes("fetch failed");
+      const message = isFetchFailed
+        ? "Unable to reach the online payment gateway. Please try again or pay at the counter."
+        : rawMessage;
 
       if (err.statusCode) {
         return reply.code(err.statusCode).send({
@@ -183,6 +187,14 @@ export const buildPaymentController = ({ prisma, realtime = null, fetchImpl } = 
         });
       }
 
+      if (isFetchFailed) {
+        return reply.code(503).send({
+          success: false,
+          code: "CASHFREE_UNREACHABLE",
+          message,
+        });
+      }
+
       // If it's a Cashfree or Validation error, return 400. Otherwise 500.
       const isValidationError = message.toLowerCase().includes("required") ||
         message.toLowerCase().includes("invalid") ||
@@ -190,7 +202,8 @@ export const buildPaymentController = ({ prisma, realtime = null, fetchImpl } = 
 
       return reply.code(isValidationError ? 400 : 500).send({
         success: false,
-        message: message,
+        code: isValidationError ? "PAYMENT_VALIDATION_ERROR" : "PAYMENT_ERROR",
+        message,
       });
     }
   };

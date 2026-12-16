@@ -68,8 +68,12 @@ model Restaurant {
   nextKotNumber     Int     @default(101)  @map("next_kot_number")
 
   // KITCHEN DISPATCH & SELF-PICK CONFIGURATION
-  kitchenAssignmentMode String @default("DISPATCHER") @map("kitchen_assignment_mode") // DISPATCHER / SELF_PICK
-  kitchenSelfPickScope  String @default("ITEMS")      @map("kitchen_self_pick_scope")  // ITEMS / KOTS / BOTH
+  kitchenAssignmentMode    String  @default("DISPATCHER") @map("kitchen_assignment_mode") // DISPATCHER / SELF_PICK
+  kitchenSelfPickScope     String  @default("ITEMS")      @map("kitchen_self_pick_scope")  // ITEMS / KOTS / BOTH
+  kitchenQuickStatusMode   Boolean @default(false)        @map("kitchen_quick_status_mode")
+  kitchenHandsFreeMode     Boolean @default(false)        @map("kitchen_hands_free_mode")
+  kitchenDefaultPrepMinutes Int    @default(15)           @map("kitchen_default_prep_minutes")
+  kitchenPrintServingMode  Boolean @default(false)        @map("kitchen_print_serving_mode")
 
   // STATUS & PUBLIC DIGITAL MENU CONFIGURATION
   isActive Boolean @default(true) @map("is_active")
@@ -178,6 +182,10 @@ model User {
   branchId Int?    @map("branch_id")
   branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
+  assignedStationId Int?            @map("assigned_station_id")
+  assignedStation   KitchenStation? @relation("UserAssignedKitchenStation", fields: [assignedStationId], references: [id], onDelete: SetNull)
+  maxActiveItems    Int             @default(10) @map("max_active_items")
+
   isActive Boolean @default(true) @map("is_active")
 
   openedShifts       CashierShift[] @relation("OpenedShifts")
@@ -257,6 +265,7 @@ model MenuItem {
   // ITEM LEVEL TAX OVERRIDE (optional)
   taxPercent  Float?  @map("tax_percent")
   prepTimeMinutes Int @default(15) @map("prep_time_minutes")
+  dietaryType String  @default("VEG") @map("dietary_type")
   isAvailable Boolean @default(true) @map("is_available")
   isFeatured  Boolean @default(false) @map("is_featured")
 
@@ -359,6 +368,7 @@ model Order {
   branchId Int?    @map("branch_id")
   branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
+
   customerId Int?      @map("customer_id")
   customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
 
@@ -419,6 +429,14 @@ model Order {
   status String @default("PLACED")
   priority String @default("NORMAL") @map("priority")
   // PLACED / ACCEPTED / PREPARING / READY / DELIVERED / CANCELLED
+
+  // CANCELLATION METADATA
+  cancellationReason String?   @map("cancellation_reason")
+  cancelledAt        DateTime? @map("cancelled_at")
+  cancelledByUserId  Int?      @map("cancelled_by_user_id")
+  cancelledByName    String?   @map("cancelled_by_name")
+  cancelledByRole    String?   @map("cancelled_by_role")
+  previousStatus     String?   @map("previous_status")
 
   clientOperationId String? @unique @map("client_operation_id")
 
@@ -727,6 +745,14 @@ model TableSession {
   paidAt   DateTime? @map("paid_at")
   closedAt DateTime? @map("closed_at")
 
+  occupancyAlertTriggeredAt      DateTime? @map("occupancy_alert_triggered_at")
+  occupancyAlertAcknowledgedAt   DateTime? @map("occupancy_alert_acknowledged_at")
+  occupancyAlertAcknowledgedBy   String?   @map("occupancy_alert_acknowledged_by")
+  occupancyAlertStatus           String?   @map("occupancy_alert_status")
+  occupancyAlertAction           String?   @map("occupancy_alert_action")
+  occupancyAlertActionByUserId   Int?      @map("occupancy_alert_action_by_user_id")
+  occupancyAlertId               Int?      @map("occupancy_alert_id")
+
   clientOperationId String? @unique @map("client_operation_id")
 
   createdAt DateTime @default(now()) @map("created_at")
@@ -839,6 +865,7 @@ model Promotion {
 
   branchId Int?    @map("branch_id")
   branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
 
   name        String
   description String?
@@ -1747,6 +1774,7 @@ model Printer {
   isActive         Boolean @default(true) @map("is_active")
 
   stations KitchenStation[]
+  printLogs KotPrintLog[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
@@ -1772,6 +1800,7 @@ model KitchenStation {
 
   menuItems MenuItem[]
   kots      KitchenOrderTicket[]
+  chefs     User[]               @relation("UserAssignedKitchenStation")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
@@ -1808,29 +1837,41 @@ model KitchenOrderTicket {
   // TYPE: NEW / MODIFICATION / CANCELLATION
   type String @default("NEW")
 
-  // STATUS: PENDING / PRINTED / PRINT_FAILED / PREPARING / READY / SERVED / CANCELLED
+  // STATUS: PENDING / PRINTED / PRINT_FAILED / PREPARING / READY_ESTIMATED / READY / SERVED / CANCELLED
   status String @default("PENDING")
 
   // PRIORITY: NORMAL / HIGH / URGENT
   priority String @default("NORMAL") @map("priority")
   estimatedPrepTimeMinutes Int @default(15) @map("estimated_prep_time_minutes")
+  startedAt                 DateTime? @map("started_at")
+  estimatedReadyAt          DateTime? @map("estimated_ready_at")
+  estimatedReadyAtReachedAt DateTime? @map("estimated_ready_at_reached_at")
+  readinessSource           String?   @map("readiness_source") // ESTIMATED | CONFIRMED
 
   printed      Boolean   @default(false)
+  printStatus  String    @default("NOT_PRINTED") @map("print_status")
   printedAt    DateTime? @map("printed_at")
   printError   String?   @map("print_error")
   reprintCount Int       @default(0) @map("reprint_count")
 
-  notes          String?
-  idempotencyKey String? @unique @map("idempotency_key")
-  clientOperationId String? @unique @map("client_operation_id")
+  notes              String?
+  cancellationReason String?   @map("cancellation_reason")
+  cancelledAt        DateTime? @map("cancelled_at")
+  cancelledByUserId  Int?      @map("cancelled_by_user_id")
+  cancelledByName    String?   @map("cancelled_by_name")
+  cancelledByRole    String?   @map("cancelled_by_role")
+  idempotencyKey     String?   @unique @map("idempotency_key")
+  clientOperationId  String?   @unique @map("client_operation_id")
 
-  items KitchenOrderTicketItem[]
+  items     KitchenOrderTicketItem[]
+  printLogs KotPrintLog[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@unique([restaurantId, kotNo])
   @@index([restaurantId, status, createdAt])
+  @@index([restaurantId, status, estimatedReadyAt])
   @@index([restaurantId, tableSessionId])
   @@index([restaurantId, orderId])
   @@index([restaurantId, stationId])
@@ -1846,6 +1887,7 @@ model KitchenOrderTicketItem {
   orderItemId Int?   @map("order_item_id")
   menuItemId  Int?   @map("menu_item_id")
   itemName    String @map("item_name")
+  dietaryType String @default("VEG") @map("dietary_type")
 
   variantId         Int?    @map("variant_id")
   variantName       String? @map("variant_name")
@@ -1871,6 +1913,14 @@ model KitchenOrderTicketItem {
   startedAt         DateTime? @map("started_at")
   readyAt           DateTime? @map("ready_at")
 
+  // SERVICE PICKUP & DELIVERY TIMESTAMPS
+  pickedUpAt        DateTime? @map("picked_up_at")
+  pickedUpByUserId  Int?      @map("picked_up_by_user_id")
+  pickedUpByName    String?   @map("picked_up_by_name")
+  deliveredAt       DateTime? @map("delivered_at")
+  deliveredByUserId Int?      @map("delivered_by_user_id")
+  deliveredByName   String?   @map("delivered_by_name")
+
   assignedChef      User?     @relation("ChefAssignedKitchenItems", fields: [assignedChefId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now()) @map("created_at")
@@ -1878,6 +1928,32 @@ model KitchenOrderTicketItem {
   @@index([assignedChefId, status])
   @@index([kotId, assignedChefId])
   @@map("kitchen_order_ticket_items")
+}
+
+model KotPrintLog {
+  id Int @id @default(autoincrement())
+
+  restaurantId Int @map("restaurant_id")
+
+  kotId Int                @map("kot_id")
+  kot   KitchenOrderTicket @relation(fields: [kotId], references: [id], onDelete: Cascade)
+
+  printerId Int?     @map("printer_id")
+  printer   Printer? @relation(fields: [printerId], references: [id], onDelete: SetNull)
+
+  printerName       String? @map("printer_name")
+  eventType         String  @default("AUTO_PRINT") @map("event_type") // AUTO_PRINT | REPRINT
+  status            String  @default("SUCCESS") @map("status") // SUCCESS | FAILED
+  errorMessage      String? @map("error_message")
+  attemptNumber     Int     @default(1) @map("attempt_number")
+  triggeredByUserId Int?    @map("triggered_by_user_id")
+  triggeredByName   String? @map("triggered_by_name")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([restaurantId, createdAt])
+  @@index([kotId, createdAt])
+  @@map("kot_print_logs")
 }
 
 ///////////////////////////////////////////////////////////
@@ -2237,6 +2313,7 @@ model DeliveryPartner {
   branchId Int?    @map("branch_id")
   branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
+
   userId Int?  @map("user_id")
   user   User? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
@@ -2274,6 +2351,7 @@ model Delivery {
 
   branchId Int?    @map("branch_id")
   branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
 
   deliveryPartnerId Int?             @map("delivery_partner_id")
   deliveryPartner   DeliveryPartner? @relation(fields: [deliveryPartnerId], references: [id], onDelete: SetNull)
@@ -2373,6 +2451,7 @@ model LoyaltyAccount {
   branchId Int?    @map("branch_id")
   branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
+
   customerId Int      @map("customer_id")
   customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
 
@@ -2405,6 +2484,7 @@ model LoyaltyTransaction {
 
   branchId Int?    @map("branch_id")
   branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
 
   customerId Int      @map("customer_id")
   customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)

@@ -63,6 +63,7 @@ export default async function staffRoutes(app, deps = {}) {
 
   app.post("/orders/create-by-staff", { preHandler: requireStaff }, orderController.createByStaff);
   app.put("/orders/:orderId/status", { preHandler: requireStaff }, orderController.updateStatus);
+  app.post("/orders/:orderId/cancel", { preHandler: requireStaff }, orderController.cancelOrder);
 
   app.get("/orders/live", { preHandler: requireStaff }, async (req, reply) => {
     try {

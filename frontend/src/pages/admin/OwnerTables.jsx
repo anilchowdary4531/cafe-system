@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import OwnerMenuButton from "../../components/OwnerMenuButton";
@@ -11,6 +11,8 @@ import OfflineStatusBar from "../../components/OfflineStatusBar";
 import OfflineConflictModal from "../../components/OfflineConflictModal";
 import { cacheTablesOffline, getOfflineTables } from "../../utils/offline/offlineDb";
 import { isServerStaff } from "../../utils/staffRole";
+import AssignServerModal from "../../components/AssignServerModal";
+import TableOrderModal from "../../components/TableOrderModal";
 
 const emptyForm = {
     tableNo: "",
@@ -54,14 +56,23 @@ const formatMoney = (value) => {
     return `₹${amount.toFixed(2)}`;
 };
 
+const LONG_OCCUPANCY_MINUTES = 90;
+
+const getElapsedMinutes = (isoDate) => {
+    if (!isoDate) return 0;
+    const ms = new Date(isoDate).getTime();
+    if (!Number.isFinite(ms)) return 0;
+    return Math.max(0, Math.floor((Date.now() - ms) / 60000));
+};
+
 const formatAge = (isoDate) => {
     if (!isoDate) return "-";
-    const minutes = Math.max(0, Math.floor((Date.now() - new Date(isoDate).getTime()) / 60000));
+    const minutes = getElapsedMinutes(isoDate);
     if (minutes < 1) return "just now";
-    if (minutes < 60) return `${minutes} min`;
+    if (minutes < 60 || minutes === 90) return `${minutes} min`;
     const hours = Math.floor(minutes / 60);
     const rem = minutes % 60;
-    return rem ? `${hours}h ${rem}m` : `${hours}h`;
+    return rem ? `${hours} hr ${rem} min` : `${hours} hr`;
 };
 
 export default function OwnerTables() {
@@ -96,7 +107,9 @@ export default function OwnerTables() {
     const [sessionGuestCount, setSessionGuestCount] = useState(4);
     const [sessionWaiterName, setSessionWaiterName] = useState("");
     const [viewSessionDetail, setViewSessionDetail] = useState(null);
-    const [, setNowTick] = useState(Date.now());
+    const [nowTick, setNowTick] = useState(Date.now());
+    const [acknowledgingTableId, setAcknowledgingTableId] = useState(null);
+    const triggeredOccupancySyncRef = useRef(new Set());
 
     // Table Operations Modals State
     const [moveModalTable, setMoveModalTable] = useState(null);
@@ -121,6 +134,7 @@ export default function OwnerTables() {
     const [assignServerModalTable, setAssignServerModalTable] = useState(null);
     const [selectedWaiterIdToAssign, setSelectedWaiterIdToAssign] = useState("");
     const [submittingAssignServer, setSubmittingAssignServer] = useState(false);
+    const [orderModalTable, setOrderModalTable] = useState(null);
 
     // Reservation State
     const [reservations, setReservations] = useState([]);
@@ -423,17 +437,20 @@ export default function OwnerTables() {
         try {
             const res = await axios.get(`${API}/owner/${restaurantId}/staff`);
             const rawList = Array.isArray(res.data) ? res.data : (res.data?.users || res.data?.staff || []);
-            setStaffList(rawList.filter((s) => s && s.isActive !== false));
+            setStaffList(rawList.filter(Boolean));
         } catch (err) {
             console.error("Failed to load staff in OwnerTables:", err);
         }
     };
 
-    const handleAssignWaiter = async (e) => {
-        if (e && e.preventDefault) e.preventDefault();
-        if (!restaurantId || !assignServerModalTable || !selectedWaiterIdToAssign) return;
+    const handleAssignWaiter = async (waiterIdArg) => {
+        const targetWaiterId = waiterIdArg && typeof waiterIdArg !== "object" ? waiterIdArg : selectedWaiterIdToAssign;
+        if (waiterIdArg && typeof waiterIdArg === "object" && waiterIdArg.preventDefault) {
+            waiterIdArg.preventDefault();
+        }
+        if (!restaurantId || !assignServerModalTable || !targetWaiterId) return;
 
-        const waiterUser = eligibleServers.find((s) => String(s.id) === String(selectedWaiterIdToAssign));
+        const waiterUser = eligibleServers.find((s) => String(s.id) === String(targetWaiterId));
         if (!waiterUser) {
             showToast({
                 title: "Invalid Server",
@@ -454,7 +471,7 @@ export default function OwnerTables() {
                     if (t.id === assignServerModalTable.id) {
                         return {
                             ...t,
-                            assignedWaiterId: Number(selectedWaiterIdToAssign),
+                            assignedWaiterId: Number(targetWaiterId),
                             assignedWaiterName: waiterName,
                         };
                     }
@@ -463,7 +480,7 @@ export default function OwnerTables() {
             );
 
             await axios.post(`${API}/owner/${restaurantId}/tables/${assignServerModalTable.id}/assign-waiter`, {
-                waiterId: Number(selectedWaiterIdToAssign),
+                waiterId: Number(targetWaiterId),
                 reason: "Assigned via Owner Tables page",
             });
 
@@ -622,6 +639,66 @@ export default function OwnerTables() {
         }
     };
 
+    const handleAcknowledgeOccupancyAlert = async (table, session) => {
+        if (!table || !restaurantId) return;
+        setAcknowledgingTableId(table.id);
+        try {
+            const token = localStorage.getItem("token");
+            const res = await axios.post(
+                `${API}/owner/${restaurantId}/tables/${table.id}/occupancy-alert/acknowledge`,
+                { sessionId: session?.id || null },
+                token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
+            );
+            const ackAt = res?.data?.occupancyAlertAcknowledgedAt || new Date().toISOString();
+
+            setActiveSessions((prev) => {
+                const key = String(table.id);
+                const existing = prev[key];
+                if (!existing) return prev;
+                return {
+                    ...prev,
+                    [key]: {
+                        ...existing,
+                        occupancyAlertAcknowledgedAt: ackAt,
+                        occupancyAlertActive: false,
+                    },
+                };
+            });
+
+            setTables((prev) =>
+                (prev || []).map((t) =>
+                    Number(t.id) === Number(table.id)
+                        ? {
+                            ...t,
+                            occupancyAlertAcknowledgedAt: ackAt,
+                            occupancyAlertActive: false,
+                            session: t.session
+                                ? { ...t.session, occupancyAlertAcknowledgedAt: ackAt, occupancyAlertActive: false }
+                                : t.session,
+                            activeSession: t.activeSession
+                                ? { ...t.activeSession, occupancyAlertAcknowledgedAt: ackAt, occupancyAlertActive: false }
+                                : t.activeSession,
+                        }
+                        : t
+                )
+            );
+
+            showToast({
+                title: "Alert Acknowledged",
+                message: `Long occupancy warning cleared for Table ${table.tableNo}. Table remains occupied.`,
+                variant: "success",
+            });
+        } catch (err) {
+            showToast({
+                title: "Error",
+                message: err?.response?.data?.message || "Failed to acknowledge occupancy alert.",
+                variant: "error",
+            });
+        } finally {
+            setAcknowledgingTableId(null);
+        }
+    };
+
     useEffect(() => {
         loadTables();
         loadActiveSessions();
@@ -635,6 +712,23 @@ export default function OwnerTables() {
         return () => clearInterval(timer);
     }, []);
 
+    // Trigger backend evaluation when an active session crosses 90 minutes live
+    useEffect(() => {
+        const sessionsList = Object.values(activeSessions || {});
+        const newlyOverdue = sessionsList.filter((s) => {
+            if (!s?.id || !s?.openedAt) return false;
+            if (s.occupancyAlertTriggeredAt || s.occupancyAlertAcknowledgedAt) return false;
+            if (triggeredOccupancySyncRef.current.has(s.id)) return false;
+            return getElapsedMinutes(s.openedAt) >= LONG_OCCUPANCY_MINUTES;
+        });
+
+        if (newlyOverdue.length > 0) {
+            newlyOverdue.forEach((s) => triggeredOccupancySyncRef.current.add(s.id));
+            loadTables();
+            loadActiveSessions();
+        }
+    }, [nowTick, activeSessions, loadTables, loadActiveSessions]);
+
     // Socket.IO Real-time Sync
     useEffect(() => {
         if (!socket || typeof socket.on !== "function") return undefined;
@@ -647,7 +741,8 @@ export default function OwnerTables() {
                     if (!session.status || session.status === "CLOSED" || session.status === "CANCELLED") {
                         delete next[String(session.tableId)];
                     } else {
-                        next[String(session.tableId)] = session;
+                        const existing = next[String(session.tableId)] || {};
+                        next[String(session.tableId)] = { ...existing, ...session };
                     }
                     return next;
                 });
@@ -811,6 +906,8 @@ export default function OwnerTables() {
         socket.on("table:layout_updated", loadTables);
         socket.on("order:created", handleOrderChange);
         socket.on("order:updated", handleOrderChange);
+        socket.on("order:cancelled", handleOrderChange);
+        socket.on("kot:cancelled", handleOrderChange);
         socket.on("order:status_updated", handleOrderChange);
         socket.on("food:delivered", handleOrderChange);
         socket.on("kitchen:item_served", handleOrderChange);
@@ -829,6 +926,8 @@ export default function OwnerTables() {
                 socket.off("table:layout_updated", loadTables);
                 socket.off("order:created", handleOrderChange);
                 socket.off("order:updated", handleOrderChange);
+                socket.off("order:cancelled", handleOrderChange);
+                socket.off("kot:cancelled", handleOrderChange);
                 socket.off("order:status_updated", handleOrderChange);
                 socket.off("food:delivered", handleOrderChange);
                 socket.off("kitchen:item_served", handleOrderChange);
@@ -1917,7 +2016,7 @@ export default function OwnerTables() {
                                                 ) : (
                                                     <button
                                                         type="button"
-                                                        onClick={(e) => { e.stopPropagation(); navigate(`/owner/new-order?table=${encodeURIComponent(table.tableNo)}`); }}
+                                                        onClick={(e) => { e.stopPropagation(); setOrderModalTable({ ...table, activeSession: session || null }); }}
                                                         className="w-full rounded bg-orange-500/80 py-0.5 font-bold text-black hover:bg-orange-400"
                                                     >
                                                         Order
@@ -1993,12 +2092,19 @@ export default function OwnerTables() {
                                         const resForTable = reservations.find((r) =>
                                             Number(r.tableId || r.table?.id) === Number(table.id)
                                         );
+                                        const occupiedSince = session?.openedAt || table.occupiedSince || null;
+                                        const elapsedMinutes = getElapsedMinutes(occupiedSince);
+                                        const isLongOccupancy = (isOccupied || isDelivered || isBilling || isPaid) && Boolean(occupiedSince) && elapsedMinutes >= LONG_OCCUPANCY_MINUTES;
+                                        const isOccupancyAcknowledged = Boolean(session?.occupancyAlertAcknowledgedAt || table.occupancyAlertAcknowledgedAt);
+                                        const showLongOccupancyAlert = isLongOccupancy && !isOccupancyAcknowledged;
 
                                         return (
                                             <article
                                                 key={table.id}
                                                 className={`relative flex flex-col justify-between rounded-xl border p-3.5 transition ${
-                                                    isDelivered
+                                                    showLongOccupancyAlert
+                                                        ? "border-rose-500/70 bg-rose-500/10"
+                                                        : isDelivered
                                                         ? "border-purple-500/50 bg-purple-500/5"
                                                         : isOccupied
                                                         ? "border-blue-500/50 bg-blue-500/5"
@@ -2071,7 +2177,15 @@ export default function OwnerTables() {
                                                         </div>
                                                     </div>
 
-                                                    <div className="flex items-center gap-1.5">
+                                                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                                        {showLongOccupancyAlert && (
+                                                            <span
+                                                                data-testid={`long-occupancy-badge-${table.id}`}
+                                                                className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 text-rose-400 border border-rose-500/50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide"
+                                                            >
+                                                                LONG OCCUPANCY
+                                                            </span>
+                                                        )}
                                                         <span
                                                             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
                                                                 isDelivered
@@ -2109,6 +2223,16 @@ export default function OwnerTables() {
                                                                     style={{ maxWidth: "calc(100vw - 32px)" }}
                                                                     className={`absolute ${posXClass} ${posYClass} z-50 w-52 max-h-[300px] overflow-y-auto rounded-xl border border-[color:var(--app-border)]/40 bg-[color:var(--app-bg)] p-1.5 shadow-2xl text-[color:var(--app-text)]`}
                                                                 >
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            setOrderModalTable({ ...table, activeSession: session || null });
+                                                                            setOpenMenuId(null);
+                                                                        }}
+                                                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-bold text-orange-500 bg-orange-500/15 hover:bg-orange-500/25 text-left transition mb-1"
+                                                                    >
+                                                                        Order Food
+                                                                    </button>
                                                                     {(isOccupied || session) && (
                                                                         <>
                                                                             <button
@@ -2212,7 +2336,9 @@ export default function OwnerTables() {
                                                     <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-2.5 text-xs space-y-1">
                                                         <div className="flex items-center justify-between text-gray-300">
                                                             <span>Occupied Time:</span>
-                                                            <strong className="text-amber-300 tabular-nums">{formatAge(session.openedAt)}</strong>
+                                                            <strong className={`${showLongOccupancyAlert ? "text-rose-400" : "text-amber-300"} tabular-nums`}>
+                                                                {formatAge(session.openedAt)}
+                                                            </strong>
                                                         </div>
                                                         <div className="flex items-center justify-between text-gray-300">
                                                             <span>Running Total:</span>
@@ -2222,6 +2348,30 @@ export default function OwnerTables() {
                                                             <span>Guests: {session.guestCount || 1}</span>
                                                             {session.waiterName && <span>Server: {session.waiterName}</span>}
                                                         </div>
+                                                        {showLongOccupancyAlert && (
+                                                            <div className="mt-2 pt-2 border-t border-rose-500/30 flex items-center justify-between gap-2">
+                                                                <span className="text-[11px] font-semibold text-rose-300">
+                                                                    Occupied 90+ min
+                                                                </span>
+                                                                <div className="flex items-center gap-1.5">
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={acknowledgingTableId === table.id}
+                                                                        onClick={() => handleAcknowledgeOccupancyAlert(table, session)}
+                                                                        className="rounded-md border border-rose-500/50 bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/30 transition disabled:opacity-50"
+                                                                    >
+                                                                        {acknowledgingTableId === table.id ? "Clearing..." : "Acknowledge"}
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleFreeTable(table)}
+                                                                        className="rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-gray-200 hover:bg-white/20 transition"
+                                                                    >
+                                                                        Free Table
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 ) : isDirty ? (
                                                     <div className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-center text-xs text-amber-300">
@@ -2303,10 +2453,10 @@ export default function OwnerTables() {
                                                         <>
                                                             <button
                                                                 type="button"
-                                                                onClick={() => navigate(`/owner/new-order?table=${encodeURIComponent(table.tableNo)}`)}
+                                                                onClick={() => setOrderModalTable({ ...table, activeSession: session || null })}
                                                                 className="flex-1 rounded-xl bg-orange-500 px-3 py-2 text-xs font-bold text-black hover:bg-orange-400"
                                                             >
-                                                                + Add Items
+                                                                Order Food
                                                             </button>
                                                             <button
                                                                 type="button"
@@ -2596,82 +2746,30 @@ export default function OwnerTables() {
             })()}
 
             {/* ASSIGN SERVER MODAL */}
-            {assignServerModalTable && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-                    <form onSubmit={handleAssignWaiter} className="w-full max-w-md rounded-2xl border border-[color:var(--app-border)]/40 bg-[color:var(--app-bg)] text-[color:var(--app-text)] p-6 shadow-2xl space-y-4">
-                        <div className="flex items-center justify-between border-b border-[color:var(--app-border)]/40 pb-3">
-                            <h4 className="text-xl font-bold flex items-center gap-2">
-                                <span>👤</span>
-                                <span>Assign Server to Table {assignServerModalTable.tableNo}</span>
-                            </h4>
-                            <button
-                                type="button"
-                                onClick={() => setAssignServerModalTable(null)}
-                                className="theme-muted hover:text-[color:var(--app-text)]"
-                            >
-                                ✕
-                            </button>
-                        </div>
+            <AssignServerModal
+                isOpen={Boolean(assignServerModalTable)}
+                onClose={() => setAssignServerModalTable(null)}
+                table={assignServerModalTable}
+                staffList={staffList}
+                tables={tables}
+                submitting={submittingAssignServer}
+                onAssign={async (waiterId) => {
+                    await handleAssignWaiter(waiterId);
+                }}
+                onUnassign={(tbl) => handleUnassignWaiter(tbl)}
+            />
 
-                        <p className="text-xs theme-muted">
-                            Select an active waiter or staff member to assign to Table <strong className="text-orange-500">{assignServerModalTable.tableNo}</strong>.
-                        </p>
-
-                        <div>
-                            <label htmlFor="assign-server-select" className="block text-xs font-semibold theme-muted mb-1">Select Server / Waiter</label>
-                            <select
-                                id="assign-server-select"
-                                value={selectedWaiterIdToAssign}
-                                onChange={(e) => setSelectedWaiterIdToAssign(e.target.value)}
-                                className="w-full rounded-xl border border-[color:var(--app-border)]/40 bg-[color:var(--app-bg)] px-4 py-2.5 text-sm text-[color:var(--app-text)] outline-none focus:border-orange-500"
-                            >
-                                <option value="">{eligibleServers.length === 0 ? "-- No servers available --" : "-- Choose a Server --"}</option>
-                                {eligibleServers.map((staff) => (
-                                    <option key={staff.id} value={staff.id}>
-                                        {staff.name || staff.userName || `Staff #${staff.id}`} ({staff.role || "Staff"}{staff.designation ? ` - ${staff.designation}` : ""})
-                                    </option>
-                                ))}
-                            </select>
-                            {eligibleServers.length === 0 && (
-                                <p className="text-xs text-amber-500/90 mt-1.5 font-medium">No servers available</p>
-                            )}
-                        </div>
-
-                        {(assignServerModalTable.assignedWaiterId || assignServerModalTable.assignedWaiterName) && (
-                            <div className="rounded-xl border border-orange-500/20 bg-orange-500/5 p-3 text-xs flex items-center justify-between">
-                                <div>
-                                    <span className="text-gray-400">Currently Assigned: </span>
-                                    <strong className="text-orange-400 font-bold">{assignServerModalTable.assignedWaiterName || `Staff #${assignServerModalTable.assignedWaiterId}`}</strong>
-                                </div>
-                                <button
-                                    type="button"
-                                    onClick={() => handleUnassignWaiter(assignServerModalTable)}
-                                    className="rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-xs font-bold text-red-400 hover:bg-red-500/20"
-                                >
-                                    Unassign
-                                </button>
-                            </div>
-                        )}
-
-                        <div className="flex gap-2 justify-end pt-2">
-                            <button
-                                type="button"
-                                onClick={() => setAssignServerModalTable(null)}
-                                className="rounded-xl border border-[color:var(--app-border)]/40 px-4 py-2.5 text-sm theme-muted hover:bg-black/5 dark:hover:bg-white/5"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="submit"
-                                disabled={!selectedWaiterIdToAssign || submittingAssignServer}
-                                className="rounded-xl bg-orange-500 px-5 py-2.5 text-sm font-bold text-black hover:bg-orange-400 disabled:opacity-50"
-                            >
-                                {submittingAssignServer ? "Saving..." : "Save Assignment"}
-                            </button>
-                        </div>
-                    </form>
-                </div>
-            )}
+            {/* ORDER FOOD & SEND KOT MODAL */}
+            <TableOrderModal
+                isOpen={Boolean(orderModalTable)}
+                onClose={() => setOrderModalTable(null)}
+                table={orderModalTable}
+                restaurantId={restaurantId}
+                onOpenAssignServer={(tbl) => setAssignServerModalTable(tbl)}
+                onOrderSuccess={async () => {
+                    await loadTables();
+                }}
+            />
 
             {/* SPLIT BILLING & MULTI-PAYMENT MODAL */}
             {splitBillingSession && (

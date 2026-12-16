@@ -117,8 +117,31 @@ describe("Server Station Header — Owner Panel Branding & Time/Date Layout", ()
         // Verify old custom emoji box is gone
         expect(screen.queryByText("🍽️")).not.toBeInTheDocument();
 
-        // Verify Server Station badge is still present
-        expect(screen.getByText("Server Station")).toBeInTheDocument();
+        // Verify Server Station badge and dot separator are completely removed
+        expect(screen.queryByText("Server Station")).not.toBeInTheDocument();
+        expect(screen.queryByText("•")).not.toBeInTheDocument();
+
+        // Verify second header row text labels ("Floor Plan" and "History") are completely removed
+        expect(screen.queryByText("Floor Plan")).not.toBeInTheDocument();
+        expect(screen.queryByText("History")).not.toBeInTheDocument();
+
+        // Verify restaurant name, Floor Plan icon, and History icon sit in the same header group
+        const restaurantHeading = screen.getByRole("heading", { level: 1 });
+        expect(restaurantHeading).toBeInTheDocument();
+        const activeServiceBtn = screen.getByTestId("server-active-service-nav-btn");
+        const historyBtn = screen.getByTestId("server-history-nav-btn");
+        expect(activeServiceBtn).toBeInTheDocument();
+        expect(historyBtn).toBeInTheDocument();
+
+        const header = wordmark.closest("header");
+        expect(header).toContainElement(restaurantHeading);
+        expect(header).toContainElement(activeServiceBtn);
+        expect(header).toContainElement(historyBtn);
+
+        // Verify DOM order: Tiffzy -> Restaurant Name -> Floor Plan -> History
+        expect(wordmark.compareDocumentPosition(restaurantHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(restaurantHeading.compareDocumentPosition(activeServiceBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(activeServiceBtn.compareDocumentPosition(historyBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
     it("2. Places authoritative time and date strictly ABOVE the staff profile button", async () => {

@@ -1,5 +1,5 @@
 import { testPrinterConnection } from "../services/escposService.js";
-import { dispatchKotPrint, reprintKot, updateKotStatus, updateKotItemStatus, updateKotPriority, createKotsForOrder, getCanonicalReadyItems } from "../services/kotService.js";
+import { dispatchKotPrint, reprintKot, getKotPrintLogs, updateKotStatus, updateKotItemStatus, updateKotPriority, createKotsForOrder, ensurePrintModeRoutedKotsPreparing, getCanonicalReadyItems, getKitchenServiceQueue } from "../services/kotService.js";
 import prisma from "../prisma.js";
 import { emitToKitchen } from "../realtime/socketServer.js";
 import { getKitchenWorkload } from "../services/kitchenAssignmentService.js";
@@ -46,6 +46,7 @@ export const getKots = async (req, res) => {
     const {
       status,
       stationId,
+      chefId,
       priority,
       source,
       tableNo,
@@ -100,13 +101,73 @@ export const getKots = async (req, res) => {
       where.OR = [
         { createdAt: { gte: startToday } },
         {
-          status: { in: ["PENDING", "PRINTED", "PRINT_FAILED", "PREPARING", "READY"] },
+          status: {
+            in: [
+              "PENDING",
+              "ACCEPTED",
+              "PRINTED",
+              "PRINT_FAILED",
+              "PREPARING",
+              "READY",
+              "READY_ESTIMATED",
+            ],
+          },
         },
       ];
     }
 
     if (status && status !== "ALL") where.status = String(status).toUpperCase();
-    if (stationId && stationId !== "ALL") where.stationId = Number(stationId);
+    let resolvedStation = null;
+    if (stationId && stationId !== "ALL") {
+      where.stationId = Number(stationId);
+    } else if (chefId && Number(chefId) > 0 && typeof db.user?.findFirst === "function") {
+      const targetChef = await db.user.findFirst({
+        where: { id: Number(chefId), restaurantId },
+        select: {
+          id: true,
+          role: true,
+          designation: true,
+          assignedStationId: true,
+          assignedStation: { select: { id: true, name: true, code: true, isDefault: true } },
+        },
+      }).catch(() => null);
+
+      const desigUpper = String(targetChef?.designation || "").toUpperCase();
+      const roleUpper = String(targetChef?.role || "").toUpperCase();
+      const isSeniorChef =
+        targetChef &&
+        (["OWNER", "MANAGER", "SUPER_ADMIN"].includes(roleUpper) ||
+          desigUpper.includes("SENIOR") ||
+          desigUpper.includes("HEAD") ||
+          desigUpper.includes("EXECUTIVE") ||
+          desigUpper.includes("LEAD"));
+
+      if (targetChef && !isSeniorChef) {
+        let station = targetChef.assignedStation || null;
+        if (!station && targetChef.designation && typeof db.kitchenStation?.findMany === "function") {
+          const stations = await db.kitchenStation.findMany({
+            where: { restaurantId, isActive: true },
+            select: { id: true, name: true, code: true, isDefault: true },
+          }).catch(() => []);
+          const desigLower = String(targetChef.designation).toLowerCase();
+          station =
+            stations.find(
+              (s) =>
+                (s.name && desigLower.includes(String(s.name).toLowerCase())) ||
+                (s.code && desigLower.includes(String(s.code).toLowerCase()))
+            ) || null;
+        }
+        if (station?.id) {
+          resolvedStation = station;
+          where.AND = where.AND || [];
+          where.AND.push(
+            station.isDefault
+              ? { OR: [{ stationId: Number(station.id) }, { stationId: null }] }
+              : { stationId: Number(station.id) }
+          );
+        }
+      }
+    }
     if (priority && priority !== "ALL") where.priority = String(priority).toUpperCase();
     if (tableNo && tableNo !== "ALL") where.tableNo = String(tableNo).trim();
     if (tableSessionId) where.tableSessionId = Number(tableSessionId);
@@ -152,6 +213,16 @@ export const getKots = async (req, res) => {
       console.warn("[getKots] Auto backfill warning:", e?.message);
     }
 
+    if (scope === "today" || scope === "live") {
+      const io = req.server?.io || req.server?.realtime?.io || req.app?.get?.("io");
+      const staff = req.server?.staff || req.server?.realtime?.staff;
+      await ensurePrintModeRoutedKotsPreparing({
+        prisma: db,
+        restaurantId,
+        realtime: io || staff ? { io, staff } : null,
+      }).catch(() => {});
+    }
+
     const pageNum = Math.max(1, Number(page) || 1);
     const limitNum = Math.min(200, Math.max(1, Number(limit) || (scope === "history" ? 20 : 100)));
 
@@ -164,13 +235,30 @@ export const getKots = async (req, res) => {
         include: {
           items: true,
           station: { include: { printer: true } },
+          tableSession: {
+            select: {
+              id: true,
+              tableId: true,
+              table: { select: { id: true, tableNo: true, section: true } },
+            },
+          },
           order: {
             select: {
               id: true,
               orderNo: true,
               orderSource: true,
+              fulfillment: true,
+              notes: true,
               customerName: true,
               tableNo: true,
+              tableSessionId: true,
+              tableSession: {
+                select: {
+                  id: true,
+                  tableId: true,
+                  table: { select: { id: true, tableNo: true, section: true } },
+                },
+              },
               status: true,
               priority: true,
               total: true,
@@ -187,9 +275,112 @@ export const getKots = async (req, res) => {
       db.kitchenOrderTicket.count({ where }),
     ]);
 
+    const enrichedKots = (kots || []).map((k) => {
+      const resolvedTableId =
+        k.tableSession?.tableId ||
+        k.tableSession?.table?.id ||
+        k.order?.tableSession?.tableId ||
+        k.order?.tableSession?.table?.id ||
+        null;
+      const resolvedSection =
+        k.tableSession?.table?.section ||
+        k.order?.tableSession?.table?.section ||
+        null;
+
+      const orderItems = Array.isArray(k.order?.items) ? k.order.items : [];
+      const orderItemById = new Map();
+      for (const oi of orderItems) {
+        if (oi?.id != null) orderItemById.set(Number(oi.id), oi);
+      }
+
+      const usedFallbackOrderItemIds = new Set();
+      const enrichedItems = Array.isArray(k.items)
+        ? k.items.map((it) => {
+            let matchedOrderItem =
+              it?.orderItemId != null ? orderItemById.get(Number(it.orderItemId)) || null : null;
+
+            if (!matchedOrderItem && orderItems.length > 0) {
+              const itName = String(it?.itemName || it?.name || "").trim().toLowerCase();
+              matchedOrderItem =
+                orderItems.find((oi) => {
+                  if (oi?.id != null && usedFallbackOrderItemIds.has(Number(oi.id))) return false;
+                  const sameMenu =
+                    it?.menuItemId != null && oi?.menuItemId != null
+                      ? Number(it.menuItemId) === Number(oi.menuItemId)
+                      : false;
+                  const sameVariant =
+                    (it?.variantId ?? null) === (oi?.variantId ?? null) &&
+                    String(it?.variantName || "").trim().toLowerCase() ===
+                      String(oi?.variantName || "").trim().toLowerCase();
+                  const sameName =
+                    itName && String(oi?.itemName || oi?.name || "").trim().toLowerCase() === itName;
+                  return (sameMenu && sameVariant) || (sameName && sameVariant);
+                }) || null;
+              if (matchedOrderItem?.id != null) {
+                usedFallbackOrderItemIds.add(Number(matchedOrderItem.id));
+              }
+            }
+
+            const qty = Number(it?.qty ?? it?.quantity ?? matchedOrderItem?.qty ?? 1);
+            const rawUnitPrice =
+              matchedOrderItem?.price != null
+                ? Number(matchedOrderItem.price)
+                : matchedOrderItem?.total != null && Number(matchedOrderItem?.qty || qty) > 0
+                  ? Number(matchedOrderItem.total) / Number(matchedOrderItem.qty || qty)
+                  : it?.unitPrice != null
+                    ? Number(it.unitPrice)
+                    : it?.price != null
+                      ? Number(it.price)
+                      : null;
+            const unitPrice = rawUnitPrice != null && Number.isFinite(rawUnitPrice) ? rawUnitPrice : null;
+
+            const rawLineTotal =
+              matchedOrderItem != null &&
+              matchedOrderItem.total != null &&
+              Number(matchedOrderItem.qty ?? qty) === qty
+                ? Number(matchedOrderItem.total)
+                : unitPrice != null
+                  ? Number((unitPrice * qty).toFixed(2))
+                  : it?.total != null
+                    ? Number(it.total)
+                    : it?.totalPrice != null
+                      ? Number(it.totalPrice)
+                      : null;
+            const lineTotal = rawLineTotal != null && Number.isFinite(rawLineTotal) ? rawLineTotal : null;
+
+            return {
+              ...it,
+              selectedModifiers: it?.selectedModifiers ?? matchedOrderItem?.selectedModifiers ?? null,
+              variantName: it?.variantName ?? matchedOrderItem?.variantName ?? null,
+              variantPrice: it?.variantPrice ?? matchedOrderItem?.variantPrice ?? null,
+              unitPrice,
+              price: unitPrice,
+              total: lineTotal,
+              totalPrice: lineTotal,
+            };
+          })
+        : k.items;
+
+      const enrichedOrder = k.order
+        ? {
+            ...k.order,
+            totalAmount: k.order.totalAmount ?? k.order.total ?? null,
+          }
+        : k.order;
+
+      return {
+        ...k,
+        items: enrichedItems,
+        order: enrichedOrder,
+        tableId: resolvedTableId,
+        section: resolvedSection,
+      };
+    });
+
     return res.send({
       ok: true,
-      kots,
+      kots: enrichedKots,
+      station: resolvedStation,
       pagination: {
         page: pageNum,
         limit: limitNum,
@@ -290,6 +481,17 @@ const resolveWaiterIdForKot = async ({ prisma: db, kot, order, actor = null }) =
   return null;
 };
 
+const isPrivilegedKitchenActor = (actor) => {
+  if (!actor) return false;
+  const role = String(actor.role || "").trim().toUpperCase();
+  const designation = String(actor.designation || "").trim().toLowerCase();
+  if (["OWNER", "ADMIN", "SUPER_ADMIN", "MANAGER"].includes(role)) return true;
+  if (role === "CHEF" && (designation.includes("senior") || designation.includes("head") || designation.includes("executive") || designation.includes("lead"))) {
+    return true;
+  }
+  return false;
+};
+
 /**
  * Update KOT Status (PENDING, ACCEPTED, PREPARING, READY, SERVED, CANCELLED)
  */
@@ -297,17 +499,35 @@ export const updateStatus = async (req, res) => {
   try {
     const restaurantId = Number(req.params.restaurantId || req.user?.restaurantId || 0);
     const kotId = Number(req.params.kotId || 0);
-    const { status } = req.body;
+    const { status, expectedStatus, claimForChefId } = req.body || {};
 
     if (!restaurantId || !kotId) return res.status(400).send({ message: "Missing required IDs" });
 
-    const actor = req.staffActor || (req.user ? { userId: req.user.id, userName: req.user.name || req.user.email } : null);
+    const actor = req.staffActor || (req.user ? { userId: req.user.id, userName: req.user.name || req.user.email, role: req.user.role, designation: req.user.designation } : null);
+    const normalizedStatus = String(status || "").trim().toUpperCase();
+
+    if (["OUT_FOR_SERVICE", "SERVED", "DELIVERED"].includes(normalizedStatus) && String(actor?.role || "").trim().toUpperCase() === "CHEF") {
+      return res.status(403).send({
+        ok: false,
+        message: "Chef roles cannot confirm service delivery. Only an authorized Server or Manager can mark items delivered.",
+        code: "FORBIDDEN_CHEF_DELIVERY",
+      });
+    }
+
+    if (normalizedStatus === "CANCELLED" && actor && !isPrivilegedKitchenActor(actor)) {
+      return res.status(403).send({
+        ok: false,
+        message: "Only Senior Chef, Manager, or Owner can cancel a KOT.",
+        code: "FORBIDDEN_KOT_CANCEL",
+      });
+    }
 
     const updatedKot = await updateKotStatus({
       prisma: req.prisma || prisma,
       kotId,
       restaurantId,
       nextStatus: status,
+      expectedStatus: expectedStatus || null,
       actor,
     });
     const updatedOrder = updatedKot?.order || null;
@@ -546,6 +766,9 @@ export const updateStatus = async (req, res) => {
 
     return res.send({ ok: true, kot: updatedKot, order: updatedOrder });
   } catch (err) {
+    if (err?.status === 409) {
+      return res.status(409).send({ ok: false, message: err.message, code: err.code || "KOT_STATUS_CONFLICT" });
+    }
     console.error("updateKotStatus error:", err);
     return res.status(500).send({ message: err?.message || "Failed to update KOT status" });
   }
@@ -559,7 +782,7 @@ export const updateItemStatus = async (req, res) => {
     const restaurantId = Number(req.params.restaurantId || req.user?.restaurantId || req.staffActor?.restaurantId || 0);
     let kotId = Number(req.params.kotId || 0);
     const itemId = Number(req.params.itemId || 0);
-    const { status } = req.body || {};
+    const { status, expectedStatus, claimForChefId } = req.body || {};
 
     if (!restaurantId || !itemId) {
       return res.status(400).send({ message: "Missing required parameters" });
@@ -578,16 +801,31 @@ export const updateItemStatus = async (req, res) => {
       return res.status(404).send({ message: "KOT for item not found" });
     }
 
-    const actor = req.staffActor || (req.user ? { userId: req.user.id, userName: req.user.name || req.user.email } : null);
+    const actor = req.staffActor || (req.user ? { userId: req.user.id, userName: req.user.name || req.user.email, role: req.user.role, designation: req.user.designation } : null);
+    const normalizedReqStatus = String(status || "").trim().toUpperCase();
 
-    const { kot, order } = await updateKotItemStatus({
+    if (["OUT_FOR_SERVICE", "SERVED", "DELIVERED"].includes(normalizedReqStatus) && String(actor?.role || "").trim().toUpperCase() === "CHEF") {
+      return res.status(403).send({
+        ok: false,
+        message: "Chef roles cannot mark items out for service or delivered. Only an authorized Server or Manager can confirm delivery.",
+        code: "FORBIDDEN_CHEF_DELIVERY",
+      });
+    }
+
+    const { kot, order, alreadyDelivered } = await updateKotItemStatus({
       prisma: db,
       kotId,
       itemId,
       restaurantId,
       nextStatus: status,
+      expectedStatus: expectedStatus || null,
       actor,
+      claimForChefId: claimForChefId ? Number(claimForChefId) : null,
     });
+
+    if (alreadyDelivered) {
+      return res.send({ ok: true, kot, order, item: (kot?.items || []).find((it) => it.id === itemId), alreadyDelivered: true });
+    }
 
     const updatedItem = (kot?.items || []).find((it) => it.id === itemId);
 
@@ -619,13 +857,36 @@ export const updateItemStatus = async (req, res) => {
       targetUserIds: updatedItem?.assignedChefId ? [updatedItem.assignedChefId] : [],
     });
 
-    if (String(status).toUpperCase() === "READY") {
+    if (String(status).toUpperCase() === "PREPARING") {
+      emitToKitchen({
+        io,
+        staff,
+        restaurantId,
+        event: "kitchen.item.preparing",
+        payload: { kotId, itemId, status: "PREPARING", kot, item: updatedItem, orderId: kot?.orderId },
+      });
+    } else if (String(status).toUpperCase() === "OUT_FOR_SERVICE") {
+      emitToKitchen({
+        io,
+        staff,
+        restaurantId,
+        event: "server.item.picked_up",
+        payload: { kotId, itemId, status: "OUT_FOR_SERVICE", kot, item: updatedItem, orderId: kot?.orderId },
+      });
+    } else if (String(status).toUpperCase() === "READY") {
       emitToKitchen({
         io,
         staff,
         restaurantId,
         event: "kitchen:item_ready",
         payload: { kotId, itemId, status, kot, item: updatedItem },
+      });
+      emitToKitchen({
+        io,
+        staff,
+        restaurantId,
+        event: "kitchen.item.ready",
+        payload: { kotId, itemId, status: "READY", kot, item: updatedItem, orderId: kot?.orderId },
       });
 
       // Dispatch persistent notification for the assigned Server / Waiter
@@ -699,6 +960,27 @@ export const updateItemStatus = async (req, res) => {
         restaurantId,
         event: "kitchen:item_served",
         payload: { kotId, itemId, status: "SERVED", kot, item: updatedItem },
+      });
+      emitToKitchen({
+        io,
+        staff,
+        restaurantId,
+        event: "server.item.delivered",
+        payload: { kotId, itemId, status: "DELIVERED", kot, item: updatedItem, orderId: kot?.orderId || null },
+      });
+      emitToKitchen({
+        io,
+        staff,
+        restaurantId,
+        event: "food:delivered",
+        payload: { itemId, kotId, tableId: kotTableId, tableNo: kotTableNo, section: kotSection, item: updatedItem, kot, order },
+      });
+      emitToKitchen({
+        io,
+        staff,
+        restaurantId,
+        event: "server.item.delivered",
+        payload: { kotId, itemId, status: "DELIVERED", kot, item: updatedItem, orderId: kot?.orderId },
       });
 
       const foodDeliveredPayload = {
@@ -849,6 +1131,8 @@ export const updateItemStatus = async (req, res) => {
       if (staff) {
         staff.to(`restaurant_${restaurantId}`).emit("order:updated", order);
         staff.to(`restaurant:${restaurantId}`).emit("order:updated", order);
+        staff.to(`restaurant_${restaurantId}`).emit("order.status.updated", { orderId: order.id, status: order.status, order });
+        staff.to(`restaurant:${restaurantId}`).emit("order.status.updated", { orderId: order.id, status: order.status, order });
         if (orderTableNo || orderTableId) {
           const tableUpdatePayload = {
             restaurantId,
@@ -857,16 +1141,20 @@ export const updateItemStatus = async (req, res) => {
             tableNo: orderTableNo,
             section: kotSection,
             status: order.status === "DELIVERED" ? "DELIVERED" : "OCCUPIED",
-            activeOrderStatus: order.status === "DELIVERED" ? "DELIVERED" : undefined,
+            activeOrderStatus: order.status,
             isOccupied: true,
           };
           staff.to(`restaurant_${restaurantId}`).emit("table:updated", tableUpdatePayload);
           staff.to(`restaurant:${restaurantId}`).emit("table:updated", tableUpdatePayload);
+          staff.to(`restaurant_${restaurantId}`).emit("table.status.updated", tableUpdatePayload);
+          staff.to(`restaurant:${restaurantId}`).emit("table.status.updated", tableUpdatePayload);
         }
       }
       if (io) {
         io.to(`restaurant_${restaurantId}`).emit("order:updated", order);
         io.to(`restaurant:${restaurantId}`).emit("order:updated", order);
+        io.to(`restaurant_${restaurantId}`).emit("order.status.updated", { orderId: order.id, status: order.status, order });
+        io.to(`restaurant:${restaurantId}`).emit("order.status.updated", { orderId: order.id, status: order.status, order });
         if (orderTableNo || orderTableId) {
           const tableUpdatePayload = {
             restaurantId,
@@ -875,11 +1163,13 @@ export const updateItemStatus = async (req, res) => {
             tableNo: orderTableNo,
             section: kotSection,
             status: order.status === "DELIVERED" ? "DELIVERED" : "OCCUPIED",
-            activeOrderStatus: order.status === "DELIVERED" ? "DELIVERED" : undefined,
+            activeOrderStatus: order.status,
             isOccupied: true,
           };
           io.to(`restaurant_${restaurantId}`).emit("table:updated", tableUpdatePayload);
           io.to(`restaurant:${restaurantId}`).emit("table:updated", tableUpdatePayload);
+          io.to(`restaurant_${restaurantId}`).emit("table.status.updated", tableUpdatePayload);
+          io.to(`restaurant:${restaurantId}`).emit("table.status.updated", tableUpdatePayload);
         }
       }
     }
@@ -891,8 +1181,40 @@ export const updateItemStatus = async (req, res) => {
 
     return res.send({ ok: true, kot, order, item: updatedItem });
   } catch (err) {
+    if (err?.status === 400) {
+      return res.status(400).send({ ok: false, message: err.message, code: err.code || "INVALID_TRANSITION" });
+    }
+    if (err?.status === 409) {
+      return res.status(409).send({ ok: false, message: err.message, code: err.code || "KOT_ITEM_STATUS_CONFLICT" });
+    }
     console.error("updateItemStatus error:", err);
     return res.status(500).send({ message: err?.message || "Failed to update item status" });
+  }
+};
+
+/**
+ * Authoritative Controller: GET /owner/:restaurantId/kitchen/service-queue
+ * Returns categorized items (Ready to Serve, Out for Service, Recently Delivered, All Kitchen Items)
+ */
+export const getKitchenServiceQueueController = async (req, res) => {
+  try {
+    const restaurantId = Number(req.params.restaurantId || req.user?.restaurantId || req.staffActor?.restaurantId || req.query?.restaurantId || 0);
+    if (!restaurantId) return res.status(400).send({ message: "Restaurant ID required" });
+
+    const db = req.prisma || prisma;
+    const { deliveredRange, deliveredDate, deliveredFrom, deliveredTo } = req.query || {};
+    const queue = await getKitchenServiceQueue({
+      prisma: db,
+      restaurantId,
+      deliveredRange,
+      deliveredDate,
+      deliveredFrom,
+      deliveredTo,
+    });
+    return res.send({ ok: true, ...queue });
+  } catch (err) {
+    console.error("getKitchenServiceQueueController error:", err);
+    return res.status(500).send({ message: err?.message || "Failed to fetch kitchen service queue" });
   }
 };
 
@@ -1038,16 +1360,43 @@ export const triggerReprint = async (req, res) => {
 
     if (!restaurantId || !kotId) return res.status(400).send({ message: "Missing required IDs" });
 
+    const db = req.prisma || prisma;
+    const actor = req.user || req.staffActor || null;
     const result = await reprintKot({
-      prisma: req.prisma,
+      prisma: db,
       kotId,
       restaurantId,
+      actor,
     });
 
-    return res.send({ ok: true, result });
+    if (result?.kot) {
+      const io = req.server?.io;
+      const staff = req.server?.staff || (typeof io?.of === "function" ? io.of("/staff") : null);
+      const eventName = result.ok ? "kot:printed" : "kot:print_failed";
+      emitToKitchen({ io, staff, restaurantId, event: eventName, payload: result.kot });
+      emitToKitchen({ io, staff, restaurantId, event: "kot:updated", payload: result.kot });
+    }
+
+    return res.send({ ok: Boolean(result?.ok), result });
   } catch (err) {
     console.error("triggerReprint error:", err);
     return res.status(500).send({ message: err?.message || "Failed to reprint KOT" });
+  }
+};
+
+export const getPrintLogs = async (req, res) => {
+  try {
+    const restaurantId = Number(req.params.restaurantId || req.user?.restaurantId || 0);
+    if (!restaurantId) return res.status(400).send({ message: "Restaurant ID required" });
+
+    const limit = Number(req.query?.limit || 50);
+    const db = req.prisma || prisma;
+    const logs = await getKotPrintLogs({ prisma: db, restaurantId, limit });
+
+    return res.send({ ok: true, logs });
+  } catch (err) {
+    console.error("getPrintLogs error:", err);
+    return res.status(500).send({ message: err?.message || "Failed to fetch print logs" });
   }
 };
 

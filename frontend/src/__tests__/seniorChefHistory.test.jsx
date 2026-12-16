@@ -1,3 +1,4 @@
+
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
@@ -242,8 +243,32 @@ describe("Senior Chef Whole-Kitchen History Test Suite", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByTestId("tab-command-center")).toBeInTheDocument();
-    expect(screen.getByTestId("tab-kitchen-history")).toBeInTheDocument();
+    const cmdTab = screen.getByTestId("tab-command-center");
+    const historyTab = screen.getByTestId("tab-kitchen-history");
+    const chefStationsBtn = screen.getByTestId("chef-stations-nav-btn");
+
+    expect(cmdTab).toBeInTheDocument();
+    expect(historyTab).toBeInTheDocument();
+    expect(chefStationsBtn).toBeInTheDocument();
+
+    // Icon-only: no visible text labels, but accessible aria-labels, titles, and count badges
+    expect(cmdTab).not.toHaveTextContent(/Command Center/i);
+    expect(cmdTab).toHaveAttribute("aria-label", "Command Center");
+    expect(cmdTab).toHaveAttribute("title", "Command Center");
+    expect(cmdTab).toHaveTextContent("0");
+
+    expect(historyTab).not.toHaveTextContent(/History/i);
+    expect(historyTab).toHaveAttribute("aria-label", "History");
+    expect(historyTab).toHaveAttribute("title", "History");
+    await waitFor(() => {
+      expect(historyTab).toHaveTextContent("125");
+    });
+
+    expect(chefStationsBtn).not.toHaveTextContent(/Chef Stations/i);
+    expect(chefStationsBtn).toHaveAttribute("aria-label", "Chef Stations");
+    expect(chefStationsBtn).toHaveAttribute("title", "Chef Stations");
+    expect(chefStationsBtn).toHaveTextContent("3");
+
     expect(screen.getByText("Senior Chef Command Center")).toBeInTheDocument();
   });
 

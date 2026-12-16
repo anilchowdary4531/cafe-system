@@ -8,6 +8,10 @@ import {
   updateSessionPaymentStatus,
   closeTableSession,
 } from "../services/tableSessionService.js";
+import {
+  evaluateAndTriggerOccupancyAlerts,
+  computeSessionOccupancyState,
+} from "../services/tableOccupancyAlertService.js";
 
 const getEmitter = (req) => req.server?.realtime?.emitTableSessionUpdated || req.realtime?.emitTableSessionUpdated || null;
 const getOrderEmitter = (req) => req.server?.realtime?.emitOrderCreated || req.realtime?.emitOrderCreated || null;
@@ -88,7 +92,25 @@ export async function getActiveRestaurantSessions(req, reply) {
     }
 
     const sessions = await getActiveSessionsForRestaurant({ prisma, restaurantId });
-    return reply.send({ success: true, sessions });
+    await evaluateAndTriggerOccupancyAlerts({
+      prisma,
+      realtime: req.server?.realtime || req.realtime || null,
+      restaurantId,
+      activeSessions: sessions,
+    });
+    const enrichedSessions = (sessions || []).map((s) => {
+      const occ = computeSessionOccupancyState(s);
+      return {
+        ...s,
+        occupancyAlertTriggeredAt: occ.occupancyAlertTriggeredAt,
+        occupancyAlertAcknowledgedAt: occ.occupancyAlertAcknowledgedAt,
+        occupancyAlertAcknowledgedBy: occ.occupancyAlertAcknowledgedBy,
+        occupancyAlertActive: occ.isAlertActive,
+        isLongOccupancy: occ.isLongOccupancy,
+        elapsedMinutes: occ.elapsedMinutes,
+      };
+    });
+    return reply.send({ success: true, sessions: enrichedSessions });
   } catch (err) {
     console.error("[TableSession] getActiveRestaurantSessions error:", err);
     return reply.code(500).send({ success: false, message: err.message || "Failed to fetch active sessions" });

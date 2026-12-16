@@ -75,15 +75,22 @@ export default function OwnerNotifications() {
             });
             const list = res.data?.notifications || res.data?.data || [];
             if (Array.isArray(list)) {
-                const mapped = list.map((item) => ({
-                    id: item.id,
-                    title: item.title || item.data?.title || item.notificationType || "Notification",
-                    message: item.message || item.data?.message || "",
-                    type: item.notificationType || item.type || "INFO",
-                    createdAt: item.createdAt,
-                    read: Boolean(item.isRead || item.read),
-                    data: item.data,
-                }));
+                const seen = new Set();
+                const mapped = [];
+                for (const item of list) {
+                    const idKey = String(item.id);
+                    if (seen.has(idKey)) continue;
+                    seen.add(idKey);
+                    mapped.push({
+                        id: item.id,
+                        title: item.title || item.data?.title || item.notificationType || "Notification",
+                        message: item.message || item.data?.message || "",
+                        type: item.notificationType || item.type || "INFO",
+                        createdAt: item.createdAt,
+                        read: Boolean(item.isRead || item.read),
+                        data: item.data,
+                    });
+                }
                 setNotifications(mapped);
             }
         } catch (err) {
@@ -129,14 +136,18 @@ export default function OwnerNotifications() {
                 data: notif.data,
             };
 
+            let wasAdded = false;
             setNotifications((prev) => {
-                if (prev.some((p) => p.id === mapped.id)) return prev;
+                if (prev.some((p) => String(p.id) === String(mapped.id))) return prev;
+                wasAdded = true;
                 return [mapped, ...prev];
             });
 
-            appendOwnerNotification(notif);
-            Promise.resolve(playNotificationSound?.("default")).catch(() => {});
-            window.dispatchEvent(new CustomEvent("notifications:updated", { detail: { source: "OwnerNotifications" } }));
+            if (wasAdded || !notif.id) {
+                appendOwnerNotification(notif);
+                Promise.resolve(playNotificationSound?.("default")).catch(() => {});
+                window.dispatchEvent(new CustomEvent("notifications:updated", { detail: { source: "OwnerNotifications" } }));
+            }
         };
 
         const handleRefetch = () => {
@@ -144,15 +155,21 @@ export default function OwnerNotifications() {
         };
 
         socket.on("notification:new", handleNewNotification);
+        socket.on("notification:updated", handleRefetch);
+        socket.on("table:session_updated", handleRefetch);
         socket.on("food:delivered", handleRefetch);
         socket.on("order:updated", handleRefetch);
+        socket.on("order:cancelled", handleRefetch);
         socket.on("order:status_updated", handleRefetch);
         socket.on("kot:status_updated", handleRefetch);
 
         return () => {
             socket.off("notification:new", handleNewNotification);
+            socket.off("notification:updated", handleRefetch);
+            socket.off("table:session_updated", handleRefetch);
             socket.off("food:delivered", handleRefetch);
             socket.off("order:updated", handleRefetch);
+            socket.off("order:cancelled", handleRefetch);
             socket.off("order:status_updated", handleRefetch);
             socket.off("kot:status_updated", handleRefetch);
         };

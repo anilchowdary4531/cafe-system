@@ -213,6 +213,7 @@ test("Owner Analytics — Full System Audit, Multi-Tenant Isolation & Calculatio
         try {
             await prisma.tableSession.deleteMany({ where: { restaurantId: { in: [restA.id, restB.id] } } });
             await prisma.order.deleteMany({ where: { restaurantId: { in: [restA.id, restB.id] } } });
+            await prisma.menuItem.deleteMany({ where: { restaurantId: { in: [restA.id, restB.id] } } });
             await prisma.diningTable.deleteMany({ where: { restaurantId: { in: [restA.id, restB.id] } } });
             await prisma.customer.deleteMany({ where: { restaurantId: { in: [restA.id, restB.id] } } });
             await prisma.user.deleteMany({ where: { restaurantId: { in: [restA.id, restB.id] } } });
@@ -427,5 +428,86 @@ test("Owner Analytics — Full System Audit, Multi-Tenant Isolation & Calculatio
         const data = JSON.parse(res.payload);
         assert.equal(data.message, "Failed to fetch analytics");
         assert.ok(data.error.includes("Simulated database connection failure"));
+    });
+
+    await t.test("12. Menu analytics: topItems & bottomItems ranking, cancelled order exclusion, and missing menuItemId handling", async () => {
+        const menuEspresso = await prisma.menuItem.create({
+            data: { restaurantId: restA.id, name: "Espresso", price: 130, category: "Coffee", isAvailable: true },
+        });
+        const menuCroissant = await prisma.menuItem.create({
+            // Deactivated menu item whose current price changed after historical sale
+            data: { restaurantId: restA.id, name: "Butter Croissant", price: 200, category: "Bakery", isAvailable: false },
+        });
+
+        await prisma.orderItem.createMany({
+            data: [
+                {
+                    orderId: orderA1.id,
+                    menuItemId: menuEspresso.id,
+                    itemName: "Espresso",
+                    qty: 4,
+                    price: 130,
+                    total: 520,
+                },
+                {
+                    // Historical sale at ₹150 must NOT be overwritten by current Menu Studio price (₹200)
+                    orderId: orderA2.id,
+                    menuItemId: menuCroissant.id,
+                    itemName: "Butter Croissant",
+                    qty: 1,
+                    price: 150,
+                    total: 150,
+                },
+                {
+                    // Missing menuItemId should still aggregate cleanly without crashing
+                    orderId: orderA2.id,
+                    menuItemId: null,
+                    itemName: "Chef Special Cookie",
+                    qty: 2,
+                    price: 80,
+                    total: 160,
+                },
+                {
+                    // Cancelled order item MUST be excluded from menu analytics
+                    orderId: orderA3Cancelled.id,
+                    menuItemId: menuCroissant.id,
+                    itemName: "Butter Croissant",
+                    qty: 10,
+                    price: 150,
+                    total: 1500,
+                },
+            ],
+        });
+
+        const res = await app.inject({
+            method: "GET",
+            url: `/owner/${restA.id}/analytics?range=today`,
+            headers: authHeaderA,
+        });
+
+        assert.equal(res.statusCode, 200);
+        const data = JSON.parse(res.payload);
+
+        // Top Selling Items: Espresso (4), Chef Special Cookie (2), Butter Croissant (1)
+        assert.equal(data.charts.topItems.length, 3);
+        assert.deepEqual(
+            data.charts.topItems.map((i) => ({ name: i.name, qty: i.qty, revenue: i.revenue })),
+            [
+                { name: "Espresso", qty: 4, revenue: 520 },
+                { name: "Chef Special Cookie", qty: 2, revenue: 160 },
+                { name: "Butter Croissant", qty: 1, revenue: 150 },
+            ]
+        );
+
+        // Lowest Selling Items: Butter Croissant (1), Chef Special Cookie (2), Espresso (4)
+        assert.equal(data.charts.bottomItems.length, 3);
+        assert.deepEqual(
+            data.charts.bottomItems.map((i) => ({ name: i.name, qty: i.qty, revenue: i.revenue })),
+            [
+                { name: "Butter Croissant", qty: 1, revenue: 150 },
+                { name: "Chef Special Cookie", qty: 2, revenue: 160 },
+                { name: "Espresso", qty: 4, revenue: 520 },
+            ]
+        );
     });
 });

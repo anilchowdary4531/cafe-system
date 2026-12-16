@@ -255,14 +255,15 @@ describe("Senior Chef Command Center & Individual Chef Station Suite", () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Senior Chef Command Center/i)).toBeInTheDocument();
-      expect(screen.getByText(/Chef Stations & Workload/i)).toBeInTheDocument();
-      // Workload panel should be collapsed by default
+      expect(screen.getByTestId("chef-stations-nav-btn")).toHaveAttribute("aria-pressed", "false");
+      // Workload panel should be hidden by default
+      expect(screen.queryByText(/Chef Stations & Workload/i)).not.toBeInTheDocument();
       expect(screen.queryByText("Chef Suresh")).not.toBeInTheDocument();
       expect(screen.queryByText(/Unassigned Queue/i)).not.toBeInTheDocument();
     });
 
-    // Expand the Chef Stations & Workload section
-    fireEvent.click(screen.getByText(/Chef Stations & Workload/i));
+    // Open the Chef Stations & Workload section via the Chef Stations nav button
+    fireEvent.click(screen.getByTestId("chef-stations-nav-btn"));
 
     await waitFor(() => {
       expect(screen.getByText("Chef Suresh")).toBeInTheDocument();
@@ -481,6 +482,146 @@ describe("Senior Chef Command Center & Individual Chef Station Suite", () => {
       expect(screen.queryByText(/Unassigned Work Queue/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/DISPATCHER/i)).not.toBeInTheDocument();
     });
+  });
+
+  // 11. Compact 8 summary cards placed in horizontal row beside Command Center & History tabs
+  it("renders all eight summary cards in a compact horizontal row beside Command Center and History tabs", async () => {
+    render(
+      <MemoryRouter initialEntries={["/kitchen"]}>
+        <Kitchen />
+      </MemoryRouter>
+    );
+
+    const summaryRow = await screen.findByTestId("command-center-summary-cards");
+    const cmdTab = screen.getByTestId("tab-command-center");
+    const historyTab = screen.getByTestId("tab-kitchen-history");
+    const chefStationsBtn = screen.getByTestId("chef-stations-nav-btn");
+
+    // The three navigation buttons live in the top <header> navbar
+    const topNavbar = cmdTab.closest("header");
+    expect(topNavbar).toBeInTheDocument();
+    expect(historyTab.closest("header")).toBe(topNavbar);
+    expect(chefStationsBtn.closest("header")).toBe(topNavbar);
+    expect(summaryRow.closest("header")).toBeNull();
+
+    // All 8 cards are present inside the compact horizontal row
+    const expectedLabels = [
+      "New Orders",
+      "Unassigned",
+      "Preparing",
+      "Ready",
+      "Overdue",
+      "Active Chefs",
+      "Capacity",
+      "SLA Delays",
+    ];
+    for (const label of expectedLabels) {
+      expect(summaryRow).toHaveTextContent(label);
+    }
+
+    // Switching to History hides the KDS summary cards row
+    fireEvent.click(historyTab);
+    await waitFor(() => {
+      expect(screen.queryByTestId("command-center-summary-cards")).not.toBeInTheDocument();
+    });
+  });
+
+  // 12. Full-screen KDS layout with left sidebar, 4 primary summary cards, and multi-column KOT grid
+  it("renders full-screen KDS shell with left sidebar, 4 summary cards, and multi-column KOT card grid", async () => {
+    render(
+      <MemoryRouter initialEntries={["/kitchen"]}>
+        <Kitchen />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId("kds-app-shell")).toBeInTheDocument();
+    const sidebar = screen.getByTestId("kds-left-sidebar");
+    expect(sidebar).toBeInTheDocument();
+    expect(sidebar).toHaveTextContent("Kitchen (KDS)");
+    expect(sidebar).toHaveTextContent("Dashboard");
+    expect(sidebar).not.toHaveTextContent("POS");
+    expect(sidebar).toHaveTextContent("Settings");
+
+    const primaryCards = screen.getByTestId("kds-primary-summary-cards");
+    expect(primaryCards).toHaveTextContent("New Order");
+    expect(primaryCards).toHaveTextContent("In Kitchen");
+    expect(primaryCards).toHaveTextContent("Delayed");
+    expect(primaryCards).toHaveTextContent("Completed");
+
+    const grid = await screen.findByTestId("kds-orders-grid");
+    expect(grid.className).toContain("grid");
+    expect(grid).toHaveTextContent("KOT-428");
+    expect(grid).toHaveTextContent("Vankaya Baji");
+    expect(grid).toHaveTextContent("Start");
+    expect(grid).toHaveTextContent("Print");
+  });
+
+  // 13. Chef Settings route (/kitchen/chef/:chefId/settings) renders without 404, supports navigation & invalid IDs
+  it("renders Chef Settings at /kitchen/chef/21/settings, navigates back to queue, and handles invalid Chef IDs", async () => {
+    mockCurrentUser = {
+      id: 21,
+      name: "Chef Ravi",
+      role: "CHEF",
+      designation: "Line Chef",
+      restaurantId: 1,
+    };
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/kitchen/chef/21"]}>
+        <Routes>
+          <Route path="/kitchen/chef/:chefId" element={<KitchenChefDetail />} />
+          <Route path="/kitchen/chef/:chefId/history" element={<KitchenChefDetail />} />
+          <Route path="/kitchen/chef/:chefId/settings" element={<KitchenChefDetail />} />
+          <Route path="*" element={<div data-testid="not-found-page">404 - Page Not Found</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const settingsBtn = await screen.findByTestId("chef-settings-btn");
+    fireEvent.click(settingsBtn);
+
+    expect(await screen.findByTestId("chef-settings-view")).toBeInTheDocument();
+    expect(screen.getByText(/Chef Station Profile & Preferences/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("not-found-page")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Back to Station Queue/i }));
+    expect(await screen.findByText(/My Preparation Queue/i)).toBeInTheDocument();
+
+    unmount();
+
+    // Direct load of another valid chef settings URL (as Senior Chef)
+    mockCurrentUser = {
+      id: 10,
+      name: "Chef Vikram",
+      role: "CHEF",
+      designation: "Senior Chef",
+      restaurantId: 1,
+    };
+
+    const { unmount: unmount2 } = render(
+      <MemoryRouter initialEntries={["/kitchen/chef/22/settings"]}>
+        <Routes>
+          <Route path="/kitchen/chef/:chefId/settings" element={<KitchenChefDetail />} />
+          <Route path="*" element={<div data-testid="not-found-page">404 - Page Not Found</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const settingsView = await screen.findByTestId("chef-settings-view");
+    expect(settingsView).toHaveTextContent(/Station #22/i);
+    unmount2();
+
+    // Invalid Chef ID renders graceful Chef Not Found instead of 404 or redirect loop
+    render(
+      <MemoryRouter initialEntries={["/kitchen/chef/invalid-id/settings"]}>
+        <Routes>
+          <Route path="/kitchen/chef/:chefId/settings" element={<KitchenChefDetail />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId("chef-not-found")).toBeInTheDocument();
+    expect(screen.getByText("Chef Not Found")).toBeInTheDocument();
   });
 });
 

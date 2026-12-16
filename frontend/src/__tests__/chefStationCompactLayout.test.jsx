@@ -133,18 +133,22 @@ describe("Chef Station UI Cleanup — Compact Workstation & Layout Validation", 
     expect(main.className).toContain("sm:space-y-3.5");
   });
 
-  it("3. Metric badges use a compact workstation toolbar layout", async () => {
+  it("3. Metric counts use a compact horizontal layout without boxed cards", async () => {
     renderComponent();
 
     await waitFor(() => {
       expect(screen.getByText("My Assigned Total")).toBeInTheDocument();
     });
 
+    const metricsBar = screen.getByTestId("chef-metrics-bar");
+    expect(metricsBar.className).toContain("grid-cols-2");
+    expect(metricsBar.className).toContain("sm:grid-cols-4");
+    expect(metricsBar.className).toContain("border-b");
+    expect(metricsBar.className).not.toContain("shadow-xs");
+
     const assignedTotalLabel = screen.getByText("My Assigned Total");
-    const metricCard = assignedTotalLabel.parentElement;
-    expect(metricCard.className).toContain("py-1.5");
-    expect(metricCard.className).toContain("sm:py-2");
-    expect(metricCard.className).toContain("rounded-lg");
+    expect(assignedTotalLabel.parentElement.className).not.toContain("rounded-lg");
+    expect(assignedTotalLabel.parentElement.className).not.toContain("border");
   });
 
   it("4. Filter tabs are streamlined without bulky outer dividing card boxes", async () => {
@@ -156,12 +160,12 @@ describe("Chef Station UI Cleanup — Compact Workstation & Layout Validation", 
 
     const allFilterBtn = screen.getByText(/All \(2\)/);
     const filterContainer = allFilterBtn.parentElement;
-    // Outer card box border/shadow removed, replaced with sleek embedded container
-    expect(filterContainer.className).toContain("p-0.5");
-    expect(filterContainer.className).not.toContain("border-slate-200 dark:border-slate-700 p-1");
+    expect(filterContainer.className).toContain("inline-flex");
+    expect(filterContainer.className).not.toContain("border-slate-200");
+    expect(allFilterBtn.className).toContain("bg-orange-500");
   });
 
-  it("5. Item cards maintain all functional information in a dense, compact structure", async () => {
+  it("5. Assigned items render as structured rows with thin horizontal separators and all functional info", async () => {
     renderComponent();
 
     await waitFor(() => {
@@ -184,25 +188,24 @@ describe("Chef Station UI Cleanup — Compact Workstation & Layout Validation", 
     expect(screen.getByText("START PREPARING")).toBeInTheDocument();
     expect(screen.getByText("MARK READY")).toBeInTheDocument();
 
-    // Verify card padding is tight (p-3 sm:p-3.5 instead of old p-4)
-    const card = screen.getByText("Paneer Butter Masala").closest(".bg-white");
-    expect(card.className).toContain("p-3");
-    expect(card.className).toContain("sm:p-3.5");
+    const list = screen.getByTestId("chef-assigned-items-list");
+    expect(list.className).toContain("divide-y");
+    const row = screen.getByTestId("assigned-item-row-101");
+    expect(row.className).toContain("py-2.5");
+    expect(row.className).not.toContain("rounded-xl");
+    expect(row.className).not.toContain("shadow-xs");
   });
 
-  it("6. Responsive grid scales efficiently from mobile (single column) to tablet (2 cols) and desktop (3-5 cols)", async () => {
-    const { container } = renderComponent();
+  it("6. Responsive rows stack on mobile and align horizontally on tablet/desktop", async () => {
+    renderComponent();
 
     await waitFor(() => {
       expect(screen.getByText("Paneer Butter Masala")).toBeInTheDocument();
     });
 
-    const grid = container.querySelector(".grid.grid-cols-1");
-    expect(grid).toBeInTheDocument();
-    expect(grid.className).toContain("sm:grid-cols-2");
-    expect(grid.className).toContain("lg:grid-cols-3");
-    expect(grid.className).toContain("xl:grid-cols-4");
-    expect(grid.className).toContain("2xl:grid-cols-5");
-    expect(grid.className).toContain("gap-2.5");
+    const row = screen.getByTestId("assigned-item-row-101");
+    expect(row.className).toContain("flex-col");
+    expect(row.className).toContain("sm:flex-row");
+    expect(row.className).toContain("sm:items-center");
   });
 });

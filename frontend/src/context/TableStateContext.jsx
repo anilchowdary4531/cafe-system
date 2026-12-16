@@ -604,6 +604,7 @@ export function TableStateProvider({ children }) {
         };
 
         socket.on("table:updated", handleTableUpdated);
+        socket.on("table.status.updated", handleTableUpdated);
         socket.on("table:session_updated", handleSessionUpdated);
         socket.on("table:waiter_assigned", handleWaiterAssigned);
         socket.on("table:layout_updated", refreshTables);
@@ -624,13 +625,18 @@ export function TableStateProvider({ children }) {
         socket.on("order:created", handleOrderOrPayment);
         socket.on("order:updated", handleOrderOrPayment);
         socket.on("order:status_updated", handleOrderOrPayment);
+        socket.on("order.status.updated", handleOrderOrPayment);
         socket.on("payment:updated", handleOrderOrPayment);
         socket.on("food:delivered", handleOrderOrPayment);
         socket.on("kitchen:item_served", handleOrderOrPayment);
+        socket.on("kitchen.item.ready", handleOrderOrPayment);
+        socket.on("server.item.picked_up", handleOrderOrPayment);
+        socket.on("server.item.delivered", handleOrderOrPayment);
         socket.on("notification:new", handleNotificationNew);
 
         return () => {
             socket.off("table:updated", handleTableUpdated);
+            socket.off("table.status.updated", handleTableUpdated);
             socket.off("table:session_updated", handleSessionUpdated);
             socket.off("table:waiter_assigned", handleWaiterAssigned);
             socket.off("table:layout_updated", refreshTables);
@@ -641,9 +647,13 @@ export function TableStateProvider({ children }) {
             socket.off("order:created", handleOrderOrPayment);
             socket.off("order:updated", handleOrderOrPayment);
             socket.off("order:status_updated", handleOrderOrPayment);
+            socket.off("order.status.updated", handleOrderOrPayment);
             socket.off("payment:updated", handleOrderOrPayment);
             socket.off("food:delivered", handleOrderOrPayment);
             socket.off("kitchen:item_served", handleOrderOrPayment);
+            socket.off("kitchen.item.ready", handleOrderOrPayment);
+            socket.off("server.item.picked_up", handleOrderOrPayment);
+            socket.off("server.item.delivered", handleOrderOrPayment);
             socket.off("notification:new", handleNotificationNew);
         };
     }, [socket, restaurantId, upsertTable, refreshTables]);

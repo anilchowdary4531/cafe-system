@@ -7,6 +7,7 @@ import {
   bulkAssignItems,
   assignAllKotItems,
   reassignItem,
+  unassignItem,
   getChefAssignedItems,
   selfPickItem,
   selfPickKot,
@@ -49,7 +50,7 @@ export const getKitchenConfigController = async (req, res) => {
 export const updateKitchenConfigController = async (req, res) => {
   try {
     const restaurantId = Number(req.params.restaurantId || req.user?.restaurantId || req.staffActor?.restaurantId || 0);
-    const { mode, scope } = req.body || {};
+    const { mode, scope, handsFreeMode, defaultPrepMinutes, printServingMode } = req.body || {};
     const actor = req.staffActor || req.user || null;
 
     const result = await updateKitchenConfig({
@@ -57,6 +58,9 @@ export const updateKitchenConfigController = async (req, res) => {
       restaurantId,
       mode,
       scope,
+      handsFreeMode,
+      defaultPrepMinutes,
+      printServingMode,
       actor,
       req,
       realtime: req.server?.realtime,
@@ -168,6 +172,26 @@ export const reassignItemController = async (req, res) => {
   }
 };
 
+export const unassignItemController = async (req, res) => {
+  try {
+    const restaurantId = Number(req.params.restaurantId || req.user?.restaurantId || req.staffActor?.restaurantId || 0);
+    const itemId = Number(req.params.itemId || req.body?.itemId);
+    const actor = req.staffActor || req.user || null;
+
+    const result = await unassignItem({
+      prisma: req.prisma,
+      restaurantId,
+      itemId,
+      actor,
+      req,
+      realtime: req.server?.realtime,
+    });
+    return res.send(result);
+  } catch (err) {
+    return handleError(res, err);
+  }
+};
+
 export const getChefAssignedItemsController = async (req, res) => {
   try {
     const restaurantId = Number(req.params.restaurantId || req.user?.restaurantId || req.staffActor?.restaurantId || 0);
@@ -233,9 +257,11 @@ export const selfPickKotController = async (req, res) => {
 export const getAvailableKitchenWorkController = async (req, res) => {
   try {
     const restaurantId = Number(req.params.restaurantId || req.user?.restaurantId || req.staffActor?.restaurantId || 0);
+    const chefId = req.query?.chefId || req.user?.userId || req.user?.id || req.staffActor?.userId || null;
     const result = await getAvailableKitchenWork({
       prisma: req.prisma,
       restaurantId,
+      chefId,
     });
     return res.send(result);
   } catch (err) {

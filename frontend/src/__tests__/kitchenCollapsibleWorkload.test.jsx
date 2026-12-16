@@ -158,8 +158,8 @@ describe("Collapsible Chef Stations & Workload Suite", () => {
     api.post.mockResolvedValue({ data: { ok: true } });
   });
 
-  // 1 & 2. Collapsed by default & contents not visible initially
-  it("renders /kitchen with Chef Stations & Workload collapsed by default and contents not visible", async () => {
+  // 1 & 2. Hidden by default & contents not visible initially
+  it("renders /kitchen with Chef Stations & Workload hidden by default and controllable from the Chef Stations nav button", async () => {
     render(
       <MemoryRouter initialEntries={["/kitchen"]}>
         <Kitchen />
@@ -170,20 +170,25 @@ describe("Collapsible Chef Stations & Workload Suite", () => {
       expect(screen.getByText(/Senior Chef Command Center/i)).toBeInTheDocument();
     });
 
-    // The header toggle is visible with chef count 2
-    const toggleBtn = screen.getByRole("button", { name: /Chef Stations & Workload/i });
-    expect(toggleBtn).toBeInTheDocument();
-    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
-    expect(within(toggleBtn).getByText("2")).toBeInTheDocument();
+    // The "Chef Stations" nav toggle is icon-only beside Command Center and History with chef count 2
+    const navToggleBtn = screen.getByTestId("chef-stations-nav-btn");
+    expect(navToggleBtn).toBeInTheDocument();
+    expect(navToggleBtn).not.toHaveTextContent(/Chef Stations/i);
+    expect(navToggleBtn).toHaveAttribute("aria-label", "Chef Stations");
+    expect(navToggleBtn).toHaveAttribute("title", "Chef Stations");
+    expect(navToggleBtn).toHaveAttribute("aria-pressed", "false");
+    expect(within(navToggleBtn).getByText("2")).toBeVisible();
 
-    // Full workload contents must NOT be visible initially
+    // Entire Chef Stations & Workload section must NOT be rendered initially
+    expect(screen.queryByTestId("chef-stations-section-wrapper")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Chef Stations & Workload/i)).not.toBeInTheDocument();
     expect(screen.queryByText("Chef Suresh")).not.toBeInTheDocument();
     expect(screen.queryByText(/Unassigned Queue/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /View All/i })).not.toBeInTheDocument();
   });
 
-  // 3 & 4. Clicking header expands workload section and reveals cards
-  it("expands workload section when header is clicked, showing chef cards and workload metrics", async () => {
+  // 3 & 4. Clicking Chef Stations displays workload section and reveals cards
+  it("displays Chef Stations & Workload section when Chef Stations button is clicked, showing chef cards and workload metrics", async () => {
     render(
       <MemoryRouter initialEntries={["/kitchen"]}>
         <Kitchen />
@@ -194,14 +199,16 @@ describe("Collapsible Chef Stations & Workload Suite", () => {
       expect(screen.getByText(/Senior Chef Command Center/i)).toBeInTheDocument();
     });
 
-    const toggleBtn = screen.getByRole("button", { name: /Chef Stations & Workload/i });
-    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    const navToggleBtn = screen.getByTestId("chef-stations-nav-btn");
+    expect(navToggleBtn).toHaveAttribute("aria-pressed", "false");
 
-    // Click to expand
-    fireEvent.click(toggleBtn);
+    // Click to show
+    fireEvent.click(navToggleBtn);
 
     await waitFor(() => {
-      expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+      expect(navToggleBtn).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByTestId("chef-stations-section-wrapper")).toBeInTheDocument();
+      expect(screen.getByText(/Chef Stations & Workload/i)).toBeInTheDocument();
       expect(screen.getByText("Chef Suresh")).toBeInTheDocument();
       expect(screen.getByText(/Unassigned Queue/i)).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /View All/i })).toBeInTheDocument();
@@ -212,8 +219,8 @@ describe("Collapsible Chef Stations & Workload Suite", () => {
     });
   });
 
-  // 5 & 6. Clicking again collapses the section and toggles aria-expanded
-  it("collapses workload section when clicked again, updating aria-expanded back to false", async () => {
+  // 5 & 6. Clicking again hides the section and updates aria-pressed
+  it("hides Chef Stations & Workload section when Chef Stations button is clicked again, updating aria-pressed back to false", async () => {
     render(
       <MemoryRouter initialEntries={["/kitchen"]}>
         <Kitchen />
@@ -224,27 +231,28 @@ describe("Collapsible Chef Stations & Workload Suite", () => {
       expect(screen.getByText(/Senior Chef Command Center/i)).toBeInTheDocument();
     });
 
-    const toggleBtn = screen.getByRole("button", { name: /Chef Stations & Workload/i });
+    const navToggleBtn = screen.getByTestId("chef-stations-nav-btn");
 
-    // Expand
-    fireEvent.click(toggleBtn);
+    // Show
+    fireEvent.click(navToggleBtn);
     await waitFor(() => {
-      expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+      expect(navToggleBtn).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByText("Chef Suresh")).toBeInTheDocument();
     });
 
-    // Collapse
-    fireEvent.click(toggleBtn);
+    // Hide
+    fireEvent.click(navToggleBtn);
     await waitFor(() => {
-      expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+      expect(navToggleBtn).toHaveAttribute("aria-pressed", "false");
+      expect(screen.queryByTestId("chef-stations-section-wrapper")).not.toBeInTheDocument();
       expect(screen.queryByText("Chef Suresh")).not.toBeInTheDocument();
       expect(screen.queryByText(/Unassigned Queue/i)).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /View All/i })).not.toBeInTheDocument();
     });
   });
 
-  // 7. Realtime workload data remains functional while collapsed
-  it("keeps realtime socket updates functional while collapsed and reflects updated data upon expansion", async () => {
+  // 7. Realtime workload data remains functional while hidden
+  it("keeps realtime socket updates functional while hidden and reflects updated data upon opening", async () => {
     render(
       <MemoryRouter initialEntries={["/kitchen"]}>
         <Kitchen />
@@ -255,10 +263,10 @@ describe("Collapsible Chef Stations & Workload Suite", () => {
       expect(screen.getByText(/Senior Chef Command Center/i)).toBeInTheDocument();
     });
 
-    const toggleBtn = screen.getByRole("button", { name: /Chef Stations & Workload/i });
-    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    const navToggleBtn = screen.getByTestId("chef-stations-nav-btn");
+    expect(navToggleBtn).toHaveAttribute("aria-pressed", "false");
 
-    // Simulate realtime socket workload event arriving while collapsed
+    // Simulate realtime socket workload event arriving while hidden
     act(() => {
       if (mockSocketHandlers["kitchen:workload_updated"]) {
         mockSocketHandlers["kitchen:workload_updated"]({
@@ -281,13 +289,13 @@ describe("Collapsible Chef Stations & Workload Suite", () => {
       }
     });
 
-    // The collapsed header should now show updated count 3
+    // The nav toggle badge should now show updated count 3
     await waitFor(() => {
-      expect(within(toggleBtn).getByText("3")).toBeInTheDocument();
+      expect(within(navToggleBtn).getByText("3")).toBeInTheDocument();
     });
 
-    // When Senior Chef expands, the new chef from realtime event should be rendered
-    fireEvent.click(toggleBtn);
+    // When Senior Chef opens Chef Stations, the new chef from realtime event should be rendered
+    fireEvent.click(navToggleBtn);
 
     await waitFor(() => {
       expect(screen.getByText("Chef Priya")).toBeInTheDocument();
@@ -372,19 +380,15 @@ describe("Collapsible Chef Stations & Workload Suite", () => {
       expect(screen.getByText(/Senior Chef Command Center/i)).toBeInTheDocument();
     });
 
-    const toggleBtn = screen.getByRole("button", { name: /Chef Stations & Workload/i });
+    const navToggleBtn = screen.getByTestId("chef-stations-nav-btn");
+    fireEvent.click(navToggleBtn);
 
-    // Press Space key to expand
-    fireEvent.keyDown(toggleBtn, { key: " " });
-    await waitFor(() => {
-      expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
-      expect(screen.getByText("Chef Suresh")).toBeInTheDocument();
-    });
+    const toggleBtn = await screen.findByRole("button", { name: /Chef Stations & Workload/i });
 
-    // Press Enter key to collapse
+    // Press Enter key on panel header to hide
     fireEvent.keyDown(toggleBtn, { key: "Enter" });
     await waitFor(() => {
-      expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+      expect(navToggleBtn).toHaveAttribute("aria-pressed", "false");
       expect(screen.queryByText("Chef Suresh")).not.toBeInTheDocument();
     });
   });

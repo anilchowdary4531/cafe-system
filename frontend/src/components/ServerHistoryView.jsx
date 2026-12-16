@@ -76,10 +76,6 @@ export default function ServerHistoryView({ onBackToFloorPlan, onBack, title }) 
           range: dateRange,
         };
 
-        if (serverId) {
-          params.serverId = serverId;
-        }
-
         if (dateRange === "custom" && customDate) {
           params.date = customDate;
         }
@@ -181,19 +177,23 @@ export default function ServerHistoryView({ onBackToFloorPlan, onBack, title }) 
     };
 
     socket.on("food:delivered", handleRealtimeUpdate);
+    socket.on("server.item.delivered", handleRealtimeUpdate);
     socket.on("kot:item_updated", handleRealtimeUpdate);
     socket.on("kitchen:item_status_updated", handleRealtimeUpdate);
     socket.on("kot:status_updated", handleRealtimeUpdate);
     socket.on("order:updated", handleRealtimeUpdate);
     socket.on("order:status_updated", handleRealtimeUpdate);
+    socket.on("connect", handleRealtimeUpdate);
 
     return () => {
       socket.off("food:delivered", handleRealtimeUpdate);
+      socket.off("server.item.delivered", handleRealtimeUpdate);
       socket.off("kot:item_updated", handleRealtimeUpdate);
       socket.off("kitchen:item_status_updated", handleRealtimeUpdate);
       socket.off("kot:status_updated", handleRealtimeUpdate);
       socket.off("order:updated", handleRealtimeUpdate);
       socket.off("order:status_updated", handleRealtimeUpdate);
+      socket.off("connect", handleRealtimeUpdate);
     };
   }, [socket, loadHistory]);
 
@@ -370,6 +370,26 @@ export default function ServerHistoryView({ onBackToFloorPlan, onBack, title }) 
               ? `No completed items found matching "${activeSearch}". Try adjusting your search query or switching date filters.`
               : "When you mark items served/distributed from the Live Pass or table details, they will be archived here with exact timestamps."}
           </p>
+          {dateRange === "today" && !activeSearch.trim() && (
+            <div className="mt-4 flex items-center justify-center gap-2">
+              <button
+                type="button"
+                data-testid="history-switch-7d-btn"
+                onClick={() => handleDateFilterChange("7d")}
+                className="px-3 py-1.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-700 hover:bg-orange-100 text-xs font-bold transition cursor-pointer"
+              >
+                View Last 7 Days
+              </button>
+              <button
+                type="button"
+                data-testid="history-switch-all-btn"
+                onClick={() => handleDateFilterChange("all")}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-bold transition cursor-pointer"
+              >
+                View All Time
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-6">
@@ -426,7 +446,7 @@ export default function ServerHistoryView({ onBackToFloorPlan, onBack, title }) 
                         </div>
                         <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
                           <CheckCircle2 size={11} />
-                          SERVED
+                          {item.deliveryStatus || item.status || "DELIVERED"}
                         </span>
                       </div>
 
@@ -458,7 +478,7 @@ export default function ServerHistoryView({ onBackToFloorPlan, onBack, title }) 
                       <div className="flex items-center justify-between text-[11px]">
                         <span className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1">
                           <Clock size={11} className="text-emerald-500" />
-                          <span>Served {item.servedTime || item.completedTime}</span>
+                          <span>Delivered {item.servedTime || item.completedTime}</span>
                         </span>
                         {item.orderSource && (
                           <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-black/5 dark:bg-white/5 text-slate-500">
@@ -474,10 +494,10 @@ export default function ServerHistoryView({ onBackToFloorPlan, onBack, title }) 
                             <span className="truncate">Chef: {item.chefName}</span>
                           </span>
                         )}
-                        {item.serverName && (
-                          <span className="flex items-center gap-1 truncate max-w-[150px]">
+                        {(item.deliveredByName || item.serverName) && (
+                          <span className="flex items-center gap-1 truncate max-w-[180px]">
                             <UserCheck size={11} className="text-slate-400 shrink-0" />
-                            <span className="truncate">Served by: {item.serverName}</span>
+                            <span className="truncate">Delivered by: {item.deliveredByName || item.serverName}</span>
                           </span>
                         )}
                       </div>

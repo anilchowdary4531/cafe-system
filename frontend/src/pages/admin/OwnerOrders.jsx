@@ -5,13 +5,34 @@ import { API } from "../../config";
 import OwnerMenuButton from "../../components/OwnerMenuButton";
 import { useStaffSocket } from "../../context/StaffSocketContext";
 
-const STATUSES = ["PLACED", "ACCEPTED", "PREPARING", "READY", "DELIVERED", "CANCELLED"];
-const ACTIVE_STATUSES = new Set(["PLACED", "ACCEPTED", "PREPARING", "READY"]);
+const STATUSES = ["PLACED", "ACCEPTED", "PREPARING", "READY", "PARTIALLY_DELIVERED", "DELIVERED", "CANCELLED"];
+const ACTIVE_STATUSES = new Set(["PLACED", "ACCEPTED", "PREPARING", "READY", "PARTIALLY_DELIVERED"]);
 const ORDER_TABS = [
     { key: "ALL", label: "All Orders" },
     { key: "DINE_IN", label: "Dine In" },
     { key: "ONLINE", label: "Online" },
+    { key: "CANCELLED", label: "Cancelled" },
 ];
+
+const getCancellationDetails = (order) => {
+    if (!order || String(order.status || "").toUpperCase() !== "CANCELLED") return null;
+    const events = Array.isArray(order.statusEvents) ? order.statusEvents : [];
+    const cancelEvent = [...events].reverse().find((ev) => String(ev?.status || "").toUpperCase() === "CANCELLED");
+    return {
+        reason: order.cancellationReason || cancelEvent?.notes || "Cancelled",
+        cancelledByName: order.cancelledByName || cancelEvent?.changedByName || "Staff",
+        cancelledByRole: order.cancelledByRole || null,
+        cancelledAt: order.cancelledAt || cancelEvent?.createdAt || order.updatedAt || null,
+        previousStatus: order.previousStatus || null,
+    };
+};
+
+const formatDateTime = (isoDate) => {
+    if (!isoDate) return "-";
+    const d = new Date(isoDate);
+    if (Number.isNaN(d.getTime())) return "-";
+    return d.toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" });
+};
 
 const formatMoney = (value) => `₹${Number(value || 0).toFixed(2)}`;
 
@@ -28,6 +49,7 @@ const formatTimeAgo = (isoDate) => {
 
 const statusClass = (status) => {
     if (status === "READY") return "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20";
+    if (status === "PARTIALLY_DELIVERED") return "bg-orange-500/10 text-orange-600 border border-orange-500/20";
     if (status === "PREPARING") return "bg-amber-500/10 text-amber-600 border border-amber-500/20";
     if (status === "DELIVERED") return "bg-slate-500/10 text-slate-600 border border-slate-500/20";
     if (status === "CANCELLED") return "bg-red-500/10 text-red-600 border border-red-500/20";
@@ -198,6 +220,7 @@ export default function OwnerOrders({ sourceFilter = "" } = {}) {
         const handleKitchenItemServed = () => loadOrders({ silent: true });
 
         socket.on("order:updated", handleOrderSync);
+        socket.on("order:cancelled", handleOrderSync);
         socket.on("order:status_updated", handleOrderSync);
         socket.on("order:created", handleOrderCreated);
         socket.on("food:delivered", handleFoodDelivered);
@@ -206,6 +229,7 @@ export default function OwnerOrders({ sourceFilter = "" } = {}) {
 
         return () => {
             socket.off("order:updated", handleOrderSync);
+            socket.off("order:cancelled", handleOrderSync);
             socket.off("order:status_updated", handleOrderSync);
             socket.off("order:created", handleOrderCreated);
             socket.off("food:delivered", handleFoodDelivered);
@@ -235,6 +259,7 @@ export default function OwnerOrders({ sourceFilter = "" } = {}) {
     }, [itemsModalOrder]);
 
     const updateStatus = async (order, nextStatus) => {
+        if (String(order?.status || "").toUpperCase() === "CANCELLED") return;
         try {
             setUpdatingId(order.id);
             const res = await axios.put(`${API}/owner/${restaurantId}/orders/${order.id}/status`, {
@@ -261,14 +286,20 @@ export default function OwnerOrders({ sourceFilter = "" } = {}) {
                     acc.ALL += 1;
                     if (acc[tabKey] === undefined) acc[tabKey] = 0;
                     acc[tabKey] += 1;
+                    if (String(order?.status || "").toUpperCase() === "CANCELLED") {
+                        acc.CANCELLED += 1;
+                    }
                     return acc;
                 },
-                { ALL: 0, DINE_IN: 0, ONLINE: 0 }
+                { ALL: 0, DINE_IN: 0, ONLINE: 0, CANCELLED: 0 }
             ),
         [orders]
     );
     const visibleOrders = useMemo(() => {
         if (isOnlineOrders || sourceTab === "ALL") return sortedOrders;
+        if (sourceTab === "CANCELLED") {
+            return sortedOrders.filter((order) => String(order?.status || "").toUpperCase() === "CANCELLED");
+        }
         return sortedOrders.filter((order) => getOrderTabKey(order) === sourceTab);
     }, [isOnlineOrders, sortedOrders, sourceTab]);
     const activeCount = visibleOrders.filter((order) =>
@@ -417,6 +448,7 @@ export default function OwnerOrders({ sourceFilter = "" } = {}) {
                                 {visibleOrders.map((order) => {
                                     const normalizedStatus = String(order.status || "PLACED").toUpperCase();
                                     const itemCount = getItemCount(order);
+                                    const cancelInfo = getCancellationDetails(order);
                                     return (
                                         <tr
                                             key={order.id}
@@ -449,7 +481,7 @@ export default function OwnerOrders({ sourceFilter = "" } = {}) {
                                                     {itemCount} item{itemCount === 1 ? "" : "s"}
                                                 </button>
                                             </td>
-                                            <td className="py-2 px-3 text-right font-bold text-emerald-600">
+                                            <td className={`py-2 px-3 text-right font-bold ${normalizedStatus === "CANCELLED" ? "text-red-500 line-through" : "text-emerald-600"}`}>
                                                 {formatMoney(order.total)}
                                             </td>
                                             <td className="py-2 px-3">
@@ -458,6 +490,18 @@ export default function OwnerOrders({ sourceFilter = "" } = {}) {
                                                 >
                                                     {normalizedStatus}
                                                 </span>
+                                                {cancelInfo && (
+                                                    <div className="mt-1 space-y-0.5 text-[10px] text-red-500">
+                                                        <p className="font-medium truncate max-w-[180px]" title={cancelInfo.reason}>
+                                                            {cancelInfo.reason}
+                                                        </p>
+                                                        <p className="text-[9px] text-[color:var(--app-muted)]">
+                                                            By: {cancelInfo.cancelledByName}
+                                                            {cancelInfo.cancelledByRole ? ` (${cancelInfo.cancelledByRole})` : ""}
+                                                            {cancelInfo.cancelledAt ? ` • ${formatDateTime(cancelInfo.cancelledAt)}` : ""}
+                                                        </p>
+                                                    </div>
+                                                )}
                                             </td>
                                             <td className="py-2 px-3 text-right text-[color:var(--app-muted)]">
                                                 {formatTimeAgo(order.createdAt)}
@@ -556,6 +600,31 @@ export default function OwnerOrders({ sourceFilter = "" } = {}) {
                                 {String(itemsModalOrder.status || "PLACED").toUpperCase()}
                             </span>
                         </div>
+
+                        {(() => {
+                            const modalCancel = getCancellationDetails(itemsModalOrder);
+                            if (!modalCancel) return null;
+                            return (
+                                <div className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs space-y-1">
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-red-500">Cancellation Audit</p>
+                                    <p><span className="text-[color:var(--app-muted)]">Reason:</span> <strong>{modalCancel.reason}</strong></p>
+                                    <p>
+                                        <span className="text-[color:var(--app-muted)]">Cancelled By:</span>{" "}
+                                        <strong>{modalCancel.cancelledByName}</strong>
+                                        {modalCancel.cancelledByRole ? ` (${modalCancel.cancelledByRole})` : ""}
+                                    </p>
+                                    <p><span className="text-[color:var(--app-muted)]">Cancelled At:</span> {formatDateTime(modalCancel.cancelledAt)}</p>
+                                    {modalCancel.previousStatus && (
+                                        <p><span className="text-[color:var(--app-muted)]">Previous Status:</span> {modalCancel.previousStatus}</p>
+                                    )}
+                                    {Array.isArray(itemsModalOrder.kots) && itemsModalOrder.kots.length > 0 && (
+                                        <p className="text-[11px] text-[color:var(--app-muted)]">
+                                            KOTs: {itemsModalOrder.kots.map((k) => `${k.kotNo}${k.printed ? " (Printed)" : ""}`).join(", ")}
+                                        </p>
+                                    )}
+                                </div>
+                            );
+                        })()}
                     </div>
                 </div>
             )}
