@@ -94,7 +94,7 @@ export const config = {
 
 if (IS_MISCONFIGURED_PREVIEW) {
     console.error(`[config] ${PREVIEW_CONFIG_ERROR}`);
-} else if (!trimSlash(import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL) && !import.meta.env.PROD) {
+} else if (!trimSlash(import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL) && !import.meta.env.PROD && import.meta.env.MODE !== "test") {
     console.error(
         "[config] Missing VITE_API_URL / VITE_API_BASE_URL. API calls will use relative URLs; set VITE_API_URL in production/staging if the backend is hosted separately."
     );
