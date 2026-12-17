@@ -167,6 +167,22 @@ export async function evaluateAndTriggerOccupancyAlerts({
           realtime.staff?.to?.(`restaurant_${rid}`)?.emit?.("table:session_updated", payload);
           realtime.staff?.to?.(`restaurant:${rid}`)?.emit?.("table:session_updated", payload);
         }
+      } else {
+        const freshSession = await prisma.tableSession.findUnique({
+          where: { id: session.id },
+          select: {
+            occupancyAlertTriggeredAt: true,
+            occupancyAlertAcknowledgedAt: true,
+            occupancyAlertAcknowledgedBy: true,
+            occupancyAlertStatus: true,
+            occupancyAlertAction: true,
+            occupancyAlertActionByUserId: true,
+            occupancyAlertId: true,
+          },
+        }).catch(() => null);
+        if (freshSession) {
+          Object.assign(session, freshSession);
+        }
       }
     } catch (err) {
       console.error("[OccupancyAlert] Failed to claim occupancy alert:", err?.message || err);

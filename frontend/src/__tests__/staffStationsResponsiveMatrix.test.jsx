@@ -303,10 +303,12 @@ describe("Comprehensive Staff Stations Responsive Design Matrix", () => {
             expect(mainContainer).toBeInTheDocument();
             expect(mainContainer.className).toContain("min-w-0");
 
-            // Check responsive grid
-            const grid = container.querySelector(".grid.grid-cols-1");
-            expect(grid).toBeInTheDocument();
-            expect(grid.className).toContain("min-[360px]:grid-cols-2");
+            // Check responsive grid (wait for async loading to finish)
+            await waitFor(() => {
+                const grid = container.querySelector(".grid.grid-cols-1");
+                expect(grid).toBeInTheDocument();
+                expect(grid.className).toContain("min-[360px]:grid-cols-2");
+            });
         });
     });
 
