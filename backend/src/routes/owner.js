@@ -4572,12 +4572,186 @@ export default async function ownerRoutes(app, deps = {}) {
     }
   };
 
+  const handleConfirmOrderCash = async (req, reply) => {
+    try {
+      const restaurantId = Number(req.params.restaurantId);
+      const orderId = Number(req.params.orderId);
+      if (!restaurantId || !orderId) {
+        return reply.code(400).send({ message: "Invalid restaurant or order id" });
+      }
+
+      const actor =
+        req.staffActor ||
+        (await requireStaffJwt(req, reply, {
+          prisma,
+          allowedRoles: STAFF_ALLOWED_ROLES,
+          matchRestaurantParam: "restaurantId",
+        }));
+      if (!actor) return;
+
+      const actorRole = String(actor.role || "").toUpperCase();
+      const canCollectCash = ["SUPER_ADMIN", "OWNER", "MANAGER", "CASHIER", "WAITER", "SERVER"].includes(actorRole);
+      if (!canCollectCash) {
+        return reply.code(403).send({ message: "Not authorized to confirm cash collection" });
+      }
+
+      if (req.body?.confirmed !== true) {
+        return reply.code(400).send({ message: "Explicit confirmation is required to mark cash as collected" });
+      }
+
+      const existingOrder = await prisma.order.findFirst({
+        where: { id: orderId, restaurantId },
+        include: { items: true },
+      });
+      if (!existingOrder) {
+        return reply.code(404).send({ message: "Order not found" });
+      }
+
+      const currentPayStatus = String(existingOrder.paymentStatus || "").toUpperCase();
+      if (currentPayStatus === "PAID" || currentPayStatus === "SUCCESS") {
+        return reply.send({
+          message: "Payment already confirmed",
+          order: existingOrder,
+          alreadyPaid: true,
+        });
+      }
+
+      const collectedAt = new Date();
+      const actorName = String(
+        req.body?.collectedByName || actor.name || actor.userName || actor.role || "Staff"
+      ).trim();
+
+      const { updatedOrder, paymentRecord } = await prisma.$transaction(async (tx) => {
+        const nextOrder = await tx.order.update({
+          where: { id: existingOrder.id },
+          data: {
+            paymentStatus: "PAID",
+            paymentMode: "CASH",
+          },
+          include: {
+            items: true,
+            customer: true,
+            statusEvents: { orderBy: { createdAt: "asc" } },
+          },
+        });
+
+        let payRec = null;
+        if (typeof tx.payment?.findFirst === "function") {
+          const existingPay = await tx.payment.findFirst({
+            where: { orderId: existingOrder.id },
+            orderBy: { id: "desc" },
+          });
+          const payMetadata = {
+            ...(existingPay?.providerMetadata && typeof existingPay.providerMetadata === "object"
+              ? existingPay.providerMetadata
+              : {}),
+            collectedByUserId: actor.userId || null,
+            collectedByName: actorName,
+            collectedByRole: actorRole || null,
+            collectedAt: collectedAt.toISOString(),
+            confirmed: true,
+          };
+
+          if (existingPay) {
+            payRec = await tx.payment.update({
+              where: { id: existingPay.id },
+              data: {
+                status: "PAID",
+                paymentMethod: "CASH",
+                method: "CASH",
+                provider: "CASH",
+                amount: Number(existingOrder.total || 0),
+                amountReceived: Number(existingOrder.total || 0),
+                amountDue: 0,
+                performedByName: actorName,
+                providerMetadata: payMetadata,
+              },
+            });
+          } else {
+            payRec = await tx.payment.create({
+              data: {
+                restaurantId,
+                orderId: existingOrder.id,
+                tableSessionId: existingOrder.tableSessionId || null,
+                amount: Number(existingOrder.total || 0),
+                amountDue: 0,
+                amountReceived: Number(existingOrder.total || 0),
+                currency: "INR",
+                status: "PAID",
+                paymentMethod: "CASH",
+                method: "CASH",
+                provider: "CASH",
+                performedByName: actorName,
+                providerMetadata: payMetadata,
+              },
+            });
+          }
+        }
+
+        return { updatedOrder: nextOrder, paymentRecord: payRec };
+      });
+
+      await logAuditEvent({
+        prisma,
+        restaurantId,
+        actor,
+        action: "CASH_PAYMENT_CONFIRMED",
+        entity: "ORDER",
+        entityId: updatedOrder.id,
+        details: {
+          orderNo: updatedOrder.orderNo,
+          amount: Number(updatedOrder.total || 0),
+          collectedByName: actorName,
+          collectedAt: collectedAt.toISOString(),
+        },
+      }).catch(() => {});
+
+      realtime?.emitOrderUpdated?.(updatedOrder);
+      const io = realtime?.io || req.server?.io;
+      const staffNs = realtime?.staff || req.server?.staff || (typeof io?.of === "function" ? io.of("/staff") : null);
+      const rooms = [`restaurant_${restaurantId}`, `restaurant:${restaurantId}`];
+      for (const room of rooms) {
+        if (io) {
+          io.to(room).emit("order:updated", updatedOrder);
+          io.to(room).emit("order:status_updated", {
+            orderId: updatedOrder.id,
+            status: updatedOrder.status,
+            paymentStatus: updatedOrder.paymentStatus,
+            paymentMode: updatedOrder.paymentMode,
+          });
+        }
+        if (staffNs) {
+          staffNs.to(room).emit("order:updated", updatedOrder);
+          staffNs.to(room).emit("order:status_updated", {
+            orderId: updatedOrder.id,
+            status: updatedOrder.status,
+            paymentStatus: updatedOrder.paymentStatus,
+            paymentMode: updatedOrder.paymentMode,
+          });
+        }
+      }
+
+      return reply.send({
+        message: "Cash payment confirmed",
+        order: updatedOrder,
+        payment: paymentRecord,
+        collectedBy: actorName,
+        collectedAt: collectedAt.toISOString(),
+      });
+    } catch (err) {
+      console.log(err);
+      return reply.code(500).send({ message: "Failed to confirm cash payment" });
+    }
+  };
+
   app.get("/owner/:restaurantId/tables/:tableNo/bill", handleGetTableBill);
   app.get("/api/owner/:restaurantId/tables/:tableNo/bill", handleGetTableBill);
   app.get("/owner/:restaurantId/table/:tableNo/bill", handleGetTableBill);
   app.get("/api/owner/:restaurantId/table/:tableNo/bill", handleGetTableBill);
   app.post("/owner/:restaurantId/tables/:tableNo/settle-bill", handleSettleBill);
   app.post("/api/owner/:restaurantId/tables/:tableNo/settle-bill", handleSettleBill);
+  app.post("/owner/:restaurantId/orders/:orderId/confirm-cash", handleConfirmOrderCash);
+  app.post("/api/owner/:restaurantId/orders/:orderId/confirm-cash", handleConfirmOrderCash);
 
   const payLaterController = buildPayLaterController({ prisma });
   app.get("/owner/:restaurantId/pay-later/customers", payLaterController.getCustomers);

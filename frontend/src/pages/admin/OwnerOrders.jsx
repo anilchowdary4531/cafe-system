@@ -120,6 +120,28 @@ export default function OwnerOrders({ sourceFilter = "" } = {}) {
     const { socket } = useStaffSocket();
 
     const restaurantId = Number(user?.restaurantId);
+
+    const handleConfirmCash = async (order) => {
+        if (!restaurantId || !order?.id) return;
+        const orderLabel = order.orderNo || `#${order.id}`;
+        const confirmed = window.confirm(
+            `Confirm cash collection of ${formatMoney(order.total)} for ${orderLabel}?`
+        );
+        if (!confirmed) return;
+
+        try {
+            setUpdatingId(order.id);
+            await axios.post(`${API}/owner/${restaurantId}/orders/${order.id}/confirm-cash`, {
+                confirmed: true,
+                collectedByName: user?.name || user?.email || "Owner",
+            });
+            await loadOrders({ silent: true });
+        } catch (err) {
+            setError(err?.response?.data?.message || "Failed to confirm cash collection");
+        } finally {
+            setUpdatingId(null);
+        }
+    };
     const normalizedSourceFilter = String(sourceFilter || "").trim().toUpperCase();
     const isOnlineOrders = normalizedSourceFilter === "ONLINE";
     const selectedTab = ORDER_TABS.find((tab) => tab.key === sourceTab) || ORDER_TABS[0];
@@ -440,6 +462,7 @@ export default function OwnerOrders({ sourceFilter = "" } = {}) {
                                     <th className="py-2 px-3">Customer</th>
                                     <th className="py-2 px-3">Items</th>
                                     <th className="py-2 px-3 text-right">Amount</th>
+                                    <th className="py-2 px-3">Payment</th>
                                     <th className="py-2 px-3">Status</th>
                                     <th className="py-2 px-3 text-right">Time</th>
                                 </tr>
@@ -483,6 +506,41 @@ export default function OwnerOrders({ sourceFilter = "" } = {}) {
                                             </td>
                                             <td className={`py-2 px-3 text-right font-bold ${normalizedStatus === "CANCELLED" ? "text-red-500 line-through" : "text-emerald-600"}`}>
                                                 {formatMoney(order.total)}
+                                            </td>
+                                            <td className="py-2 px-3">
+                                                {(() => {
+                                                    const pm = String(order.paymentMode || "").toUpperCase();
+                                                    const ps = String(order.paymentStatus || "PENDING").toUpperCase();
+                                                    const isPaid = ps === "PAID" || ps === "SUCCESS";
+                                                    const isTableCash = pm === "CASH" || (!pm && Boolean(order.tableNo));
+                                                    const pmLabel = isTableCash ? "CASH ON TABLE" : (pm || "CASH");
+                                                    return (
+                                                        <div className="flex flex-col gap-1 items-start">
+                                                            <span className="text-[10px] font-semibold text-[color:var(--app-text)]">
+                                                                {pmLabel}
+                                                            </span>
+                                                            <div className="flex items-center gap-1.5">
+                                                                <span className={`inline-block rounded px-1.5 py-0.5 text-[9px] font-bold border ${
+                                                                    isPaid
+                                                                        ? "bg-emerald-500/20 text-emerald-600 border-emerald-500/40"
+                                                                        : "bg-amber-500/20 text-amber-600 border-amber-500/40"
+                                                                }`}>
+                                                                    {isPaid ? "PAID" : "PENDING"}
+                                                                </span>
+                                                                {!isPaid && normalizedStatus !== "CANCELLED" && isTableCash && (
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={updatingId === order.id}
+                                                                        onClick={() => handleConfirmCash(order)}
+                                                                        className="rounded px-1.5 py-0.5 text-[9px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition disabled:opacity-50"
+                                                                    >
+                                                                        {updatingId === order.id ? "..." : "Confirm Cash"}
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })()}
                                             </td>
                                             <td className="py-2 px-3">
                                                 <span

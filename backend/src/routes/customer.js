@@ -340,6 +340,20 @@ export default async function customerRoutes(app, deps = {}) {
       const normalizedDeliveryAddress = normalizeDeliveryAddress(body.deliveryAddress || body.address || body.shippingAddress || "");
       const normalizedDeliveryLocation = normalizeDeliveryLocation(body);
 
+      const rawClientOpId = body.clientOperationId || body.idempotencyKey;
+      const clientOperationId = rawClientOpId ? String(rawClientOpId).trim() : null;
+      const rawPaymentMode = String(body.paymentMethod || body.paymentMode || "").trim().toUpperCase();
+      const normalizedPaymentMode =
+        rawPaymentMode === "CASH" || rawPaymentMode === "CASH_ON_TABLE" || rawPaymentMode === "COD"
+          ? "CASH"
+          : rawPaymentMode === "PAY_LATER"
+            ? "PAY_LATER"
+            : rawPaymentMode === "WALLET"
+              ? "WALLET"
+              : rawPaymentMode === "ONLINE" || rawPaymentMode === "UPI" || rawPaymentMode === "CASHFREE"
+                ? "ONLINE"
+                : null;
+
       const items = body.items;
       const notes = body.notes;
 
@@ -359,6 +373,28 @@ export default async function customerRoutes(app, deps = {}) {
         return reply.code(404).send({
           message: "Restaurant not found",
         });
+      }
+
+      if (clientOperationId && typeof prisma.order?.findFirst === "function") {
+        const existingOrder = await prisma.order.findFirst({
+          where: {
+            restaurantId: restaurant.id,
+            clientOperationId,
+          },
+          include: {
+            items: true,
+            customer: true,
+            statusEvents: { orderBy: { createdAt: "asc" } },
+            kots: { include: { station: true, items: true } },
+          },
+        });
+        if (existingOrder) {
+          return {
+            message: "Order placed successfully",
+            order: existingOrder,
+            deduplicated: true,
+          };
+        }
       }
 
       if (!items || items.length === 0) {
@@ -642,6 +678,9 @@ export default async function customerRoutes(app, deps = {}) {
           billingSnapshot: bill.snapshot,
           loyaltyPointsRedeemed: redeemedPoints,
           loyaltyDiscountAmount: bill.loyaltyDiscountAmount ?? bill.loyaltyDiscount ?? 0,
+          ...(normalizedPaymentMode ? { paymentMode: normalizedPaymentMode } : {}),
+          paymentStatus: "PENDING",
+          ...(clientOperationId ? { clientOperationId } : {}),
           status: "PLACED",
           customerId: customerRecord?.id || null,
           items: {
@@ -686,6 +725,40 @@ export default async function customerRoutes(app, deps = {}) {
         await recalculateSessionTotals({ prisma, sessionId: activeTableSessionId }).catch((e) =>
           console.warn("[CustomerOrder] Error recalculating session totals:", e?.message)
         );
+      }
+
+      // 💳 Record initial PENDING payment audit entry for Cash orders (never marks PAID on creation)
+      if (normalizedPaymentMode === "CASH" && typeof prisma.payment?.create === "function") {
+        try {
+          let payCustomerAccountId = null;
+          if (normalizedPhone && typeof prisma.customerAccount?.findUnique === "function") {
+            const ca = await prisma.customerAccount.findUnique({
+              where: { phone: normalizedPhone },
+              select: { id: true },
+            });
+            payCustomerAccountId = ca?.id || null;
+          }
+          await prisma.payment.create({
+            data: {
+              restaurantId: restaurant.id,
+              orderId: order.id,
+              tableSessionId: activeTableSessionId || null,
+              customerId: payCustomerAccountId,
+              amount: Number(order.total || 0),
+              amountDue: Number(order.total || 0),
+              amountReceived: 0,
+              currency: String(restaurant.currency || "INR").toUpperCase(),
+              status: "PENDING",
+              paymentMethod: "CASH",
+              method: "CASH",
+              provider: "CASH",
+              idempotencyKey: clientOperationId ? `PAY_${clientOperationId}` : `PAY_ORD_${order.id}_INIT`,
+              performedByName: normalizedCustomerName || (normalizedTableNo ? `Table ${normalizedTableNo} Guest` : "Customer"),
+            },
+          });
+        } catch (payAuditErr) {
+          console.warn("[CustomerOrder] Pending cash payment audit warning:", payAuditErr?.message);
+        }
       }
 
 
@@ -780,6 +853,26 @@ export default async function customerRoutes(app, deps = {}) {
         order,
       };
     } catch (err) {
+      const reqBody = req.body || {};
+      if (err?.code === "P2002" && (reqBody.clientOperationId || reqBody.idempotencyKey) && typeof prisma.order?.findFirst === "function") {
+        const opId = String(reqBody.clientOperationId || reqBody.idempotencyKey).trim();
+        const existingOrder = await prisma.order.findFirst({
+          where: { clientOperationId: opId },
+          include: {
+            items: true,
+            customer: true,
+            statusEvents: { orderBy: { createdAt: "asc" } },
+            kots: { include: { station: true, items: true } },
+          },
+        }).catch(() => null);
+        if (existingOrder) {
+          return {
+            message: "Order placed successfully",
+            order: existingOrder,
+            deduplicated: true,
+          };
+        }
+      }
       console.log(err);
       return reply.code(500).send({
         message: "Order failed",
@@ -800,6 +893,28 @@ export default async function customerRoutes(app, deps = {}) {
         return reply.code(404).send({
           message: "Restaurant not found",
         });
+      }
+
+      if (clientOperationId && typeof prisma.order?.findFirst === "function") {
+        const existingOrder = await prisma.order.findFirst({
+          where: {
+            restaurantId: restaurant.id,
+            clientOperationId,
+          },
+          include: {
+            items: true,
+            customer: true,
+            statusEvents: { orderBy: { createdAt: "asc" } },
+            kots: { include: { station: true, items: true } },
+          },
+        });
+        if (existingOrder) {
+          return {
+            message: "Order placed successfully",
+            order: existingOrder,
+            deduplicated: true,
+          };
+        }
       }
 
       const orders = await prisma.order.findMany({

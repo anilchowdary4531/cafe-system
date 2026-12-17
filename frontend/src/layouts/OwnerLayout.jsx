@@ -1866,6 +1866,38 @@ export default function OwnerLayout() {
         }
     };
 
+    const handleConfirmOrderCash = async (order, tableLabel) => {
+        if (!restaurantId || !order?.id) return;
+        const orderLabel = order.orderNo || `#${order.id}`;
+        const amountStr = formatReceiptAmount(getReceiptOrderTotal(order));
+        const confirmed = window.confirm(
+            `Confirm cash collection of ${amountStr} for ${orderLabel}${tableLabel ? ` (${tableLabel})` : ""}?`
+        );
+        if (!confirmed) return;
+
+        setReceiptActionError("");
+        try {
+            await api.post(`/owner/${restaurantId}/orders/${order.id}/confirm-cash`, {
+                confirmed: true,
+                collectedByName: user?.name || user?.email || "Owner",
+            });
+            await refreshTableOverview();
+            showToast({
+                title: "Cash Payment Confirmed",
+                message: `${orderLabel} marked as PAID (${amountStr}).`,
+                variant: "success",
+            });
+        } catch (err) {
+            const errorMsg = err?.response?.data?.message || err?.message || "Failed to confirm cash collection";
+            setReceiptActionError(errorMsg);
+            showToast({
+                title: "Payment Confirmation Error",
+                message: errorMsg,
+                variant: "error",
+            });
+        }
+    };
+
     const handleFreeTable = async (table, assignmentKey, options = {}) => {
         const targetTableId = table?.id ? Number(table.id) : null;
 
@@ -3191,8 +3223,23 @@ export default function OwnerLayout() {
                                                                                                 <span className="theme-muted text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10">
                                                                                                     {order.status}
                                                                                                 </span>
+                                                                                                {order.createdAt ? (
+                                                                                                    <span className="theme-muted text-[10px]">
+                                                                                                        {new Date(order.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                                                                                    </span>
+                                                                                                ) : null}
                                                                                             </p>
-                                                                                            <div className="mt-1">
+                                                                                            <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                                                                                                {(() => {
+                                                                                                    const pm = String(order.paymentMode || "").toUpperCase();
+                                                                                                    const isTableCash = pm === "CASH" || (!pm && Boolean(order.tableNo || table.tableNo));
+                                                                                                    const pmLabel = isTableCash ? "CASH ON TABLE" : pm;
+                                                                                                    return pmLabel ? (
+                                                                                                        <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-slate-500/15 text-[color:var(--app-text)] border border-[color:var(--app-border)]/40">
+                                                                                                            {pmLabel}
+                                                                                                        </span>
+                                                                                                    ) : null;
+                                                                                                })()}
                                                                                                 {String(order.paymentStatus || "").toUpperCase() === "PAID" || String(order.paymentStatus || "").toUpperCase() === "SUCCESS" ? (
                                                                                                     <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/40">
                                                                                                         PAID
@@ -3206,9 +3253,19 @@ export default function OwnerLayout() {
                                                                                                         PAYMENT CANCELLED
                                                                                                     </span>
                                                                                                 ) : (
-                                                                                                    <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/40">
-                                                                                                        PAYMENT PENDING
-                                                                                                    </span>
+                                                                                                    <>
+                                                                                                        <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/40">
+                                                                                                            PENDING
+                                                                                                        </span>
+                                                                                                        <button
+                                                                                                            type="button"
+                                                                                                            onClick={() => handleConfirmOrderCash(order, tableLabel)}
+                                                                                                            className="rounded px-1.5 py-0.5 text-[9px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition"
+                                                                                                            title="Confirm cash collected for this order"
+                                                                                                        >
+                                                                                                            Confirm Cash
+                                                                                                        </button>
+                                                                                                    </>
                                                                                                 )}
                                                                                             </div>
                                                                                         </div>

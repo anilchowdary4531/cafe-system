@@ -276,6 +276,7 @@ export default function CheckoutPrompt({ open, onClose, cart, clearCart, redirec
     const [previewError, setPreviewError] = useState(null);
     const [retryTrigger, setRetryTrigger] = useState(0);
     const previewRequestIdRef = useRef(0);
+    const clientOperationIdRef = useRef("");
 
     let routeSlug = "";
     let routeTable = "";
@@ -466,7 +467,8 @@ export default function CheckoutPrompt({ open, onClose, cart, clearCart, redirec
     // Reset placedOrder if cart or checkout details change to ensure clean recalculation
     useEffect(() => {
         setPlacedOrder(null);
-    }, [cart, appliedCouponCode, redeemedLoyaltyPoints, selectedFulfillment]);
+        clientOperationIdRef.current = `cust_ord_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    }, [cart, appliedCouponCode, redeemedLoyaltyPoints, selectedFulfillment, open]);
     /* eslint-enable react-hooks/set-state-in-effect */
 
     const cartSubtotal = useMemo(() => {
@@ -684,12 +686,18 @@ export default function CheckoutPrompt({ open, onClose, cart, clearCart, redirec
                 }
             }
 
+            if (!clientOperationIdRef.current) {
+                clientOperationIdRef.current = `cust_ord_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+            }
+
             const payload = {
                 customerName: normalizedName,
                 phone: normalizedPhone,
                 email: normalizedEmail,
                 tableNumber: tableNo,
                 fulfillment: isOnlineOrder ? selectedFulfillment : "dinein",
+                paymentMethod: selectedPaymentMethod,
+                clientOperationId: clientOperationIdRef.current,
                 deliveryAddress: deliveryAddressText,
                 deliveryLatitude: selectedDeliveryCoordinates.latitude,
                 deliveryLongitude: selectedDeliveryCoordinates.longitude,
@@ -807,17 +815,18 @@ export default function CheckoutPrompt({ open, onClose, cart, clearCart, redirec
                 return;
             }
 
-            // Cash on delivery / pickup / table flow
+            // Cash on delivery / pickup / table flow: order is already created with PENDING paymentStatus;
+            // never call staff /payments/verify or Cashfree for Cash on Table, and never mark PAID on placement.
             if (selectedPaymentMethod === "CASH") {
-                await api.post("/payments/verify", { orderId, status: "SUCCESS", paymentMode: "CASH" }, getCustomerAuthConfig());
+                const cashFulfillment = isOnlineOrder ? selectedFulfillment : "dinein";
                 clearCart();
                 onClose();
                 navigate(
                     `/orders/thank-you?slug=${encodeURIComponent(slug)}&orderNo=${encodeURIComponent(orderNo)}&orderId=${encodeURIComponent(
                         String(orderId)
                     )}&amount=${encodeURIComponent(String(toInr(orderTotal)))}&fulfillment=${encodeURIComponent(
-                        isOnlineOrder ? selectedFulfillment : "dinein"
-                    )}`,
+                        cashFulfillment
+                    )}&paymentMode=CASH&paymentStatus=PENDING`,
                     {
                         replace: true,
                         state: {
@@ -825,8 +834,9 @@ export default function CheckoutPrompt({ open, onClose, cart, clearCart, redirec
                             orderNo,
                             orderId,
                             amount: orderTotal,
-                            paymentStatus: "SUCCESS",
-                            fulfillment: isOnlineOrder ? selectedFulfillment : "dinein",
+                            paymentMode: "CASH",
+                            paymentStatus: "PENDING",
+                            fulfillment: cashFulfillment,
                         },
                     }
                 );

@@ -43,10 +43,13 @@ export default function ThankYou({ orderFromStatus = null, onRefreshStatus = nul
 
     const paymentModeRaw = String(merged?.paymentMethod || merged?.paymentMode || searchParams.get("paymentMode") || "ONLINE").trim().toUpperCase();
     const isOnlinePayment = paymentModeRaw.includes("ONLINE") || paymentModeRaw.includes("UPI") || paymentModeRaw.includes("CASHFREE") || paymentModeRaw.includes("CARD");
+    const isCashOrder = paymentModeRaw === "CASH" || paymentModeRaw === "COD" || paymentModeRaw === "CASH_ON_TABLE";
     const paymentModeLabel = isOnlinePayment
         ? "Online (Cashfree)"
         : paymentModeRaw === "PAY_LATER"
         ? "Khata Pay Later"
+        : isCashOrder
+        ? (fulfillment === "dinein" ? "Cash on Table" : fulfillment === "delivery" ? "Cash on Delivery" : "Cash on Pickup")
         : "Cash on Pickup";
 
     const gatewayStatusRaw = String(merged?.gatewayStatus || searchParams.get("gatewayStatus") || "").trim().toUpperCase();
@@ -68,6 +71,8 @@ export default function ThankYou({ orderFromStatus = null, onRefreshStatus = nul
     const isCancelled = !isSuccess && !isFailed && statusRaw === "CANCELLED";
     const isPending = !isSuccess && !isFailed && !isCancelled && (statusRaw === "PENDING" || isUtrSubmitted);
     const isUnknown = !isSuccess && !isFailed && !isCancelled && !isPending;
+    const isCashPending = isCashOrder && isPending;
+    const isOrderConfirmed = isSuccess || isCashPending;
 
     const failureReason = merged?.reason || merged?.failureReason || (isCancelled ? "User cancelled payment" : isExpired ? "Payment session expired" : isFailed ? "Payment could not be completed" : null);
 
@@ -95,7 +100,7 @@ export default function ThankYou({ orderFromStatus = null, onRefreshStatus = nul
                     {/* Header Icon */}
                     <div
                         className={`mx-auto flex h-20 w-20 items-center justify-center rounded-[28px] ${
-                            isSuccess
+                            isOrderConfirmed
                                 ? "bg-emerald-500/15 text-emerald-400"
                                 : isFailed
                                 ? "bg-rose-500/15 text-rose-400"
@@ -106,25 +111,33 @@ export default function ThankYou({ orderFromStatus = null, onRefreshStatus = nul
                                 : "bg-slate-500/15 text-amber-300"
                         }`}
                     >
-                        {isSuccess && <CheckCircle2 size={44} />}
+                        {isOrderConfirmed && <CheckCircle2 size={44} />}
                         {isFailed && <XCircle size={44} />}
                         {isCancelled && <AlertTriangle size={44} />}
-                        {isPending && <Clock size={44} className="animate-spin" />}
+                        {isPending && !isCashPending && <Clock size={44} className="animate-spin" />}
                         {isUnknown && <HelpCircle size={44} />}
                     </div>
 
                     {/* Headline */}
                     <h1 className="mt-6 text-3xl font-bold tracking-tight sm:text-4xl">
                         {isSuccess && "Payment Successful"}
+                        {isCashPending && "Order Placed Successfully"}
                         {isFailed && (isExpired ? "Payment Expired" : "Payment Failed")}
                         {isCancelled && "Payment Cancelled"}
-                        {isPending && (isUtrSubmitted ? "UPI Verification in Progress" : "Payment Pending")}
+                        {isPending && !isCashPending && (isUtrSubmitted ? "UPI Verification in Progress" : "Payment Pending")}
                         {isUnknown && "Payment Status Could Not Be Verified"}
                     </h1>
 
                     {/* Subtitle Description */}
                     <p className="theme-muted mt-3 text-base max-w-xl mx-auto leading-relaxed">
                         {isSuccess && "Thanks for ordering. You can continue ordering anytime."}
+                        {isCashPending && (
+                            fulfillment === "dinein"
+                                ? "Your order has been sent to the kitchen. Please pay cash at your table when served."
+                                : fulfillment === "delivery"
+                                    ? "Your order has been sent to the kitchen. Please pay cash when your order arrives."
+                                    : "Your order has been sent to the kitchen. Please pay cash when you pick up your order."
+                        )}
                         {isFailed && (
                             merged?.reason ||
                             (isExpired
@@ -132,7 +145,7 @@ export default function ThankYou({ orderFromStatus = null, onRefreshStatus = nul
                                 : "Your payment could not be completed. If any amount was deducted, it will be refunded within 3-5 business days.")
                         )}
                         {isCancelled && "You cancelled the payment checkout session. You can try again whenever you are ready."}
-                        {isPending && "Your payment is still being processed by Cashfree. Please wait for gateway confirmation."}
+                        {isPending && !isCashPending && "Your payment is still being processed by Cashfree. Please wait for gateway confirmation."}
                         {isUnknown && "We could not confirm the payment status right now. Please do not make another payment until you check your order status."}
                     </p>
 
@@ -189,7 +202,7 @@ export default function ThankYou({ orderFromStatus = null, onRefreshStatus = nul
                     </div>
 
                     {/* Order Tracking (Only show if payment succeeded or order confirmed) */}
-                    {isSuccess && (
+                    {isOrderConfirmed && (
                         <div className="mt-8 rounded-3xl border border-white/10 bg-black/10 p-6 text-left">
                             <p className="theme-muted text-xs font-extrabold uppercase tracking-[0.24em]">Order Tracking</p>
                             <p className="theme-muted mt-1 text-xs">
@@ -207,7 +220,7 @@ export default function ThankYou({ orderFromStatus = null, onRefreshStatus = nul
 
                     {/* Action Buttons */}
                     <div className="mt-8 grid gap-3 sm:grid-cols-2">
-                        {orderId && (isDeliveryOrder || isSuccess) && (
+                        {orderId && (isDeliveryOrder || isOrderConfirmed) && (
                             <Link
                                 to={`/orders/${orderId}/track`}
                                 className="sm:col-span-2 inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-500 hover:bg-amber-400 text-black px-6 py-3.5 font-extrabold text-sm shadow-lg transition"

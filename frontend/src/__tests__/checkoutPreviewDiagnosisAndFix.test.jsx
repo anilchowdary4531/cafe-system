@@ -516,15 +516,12 @@ describe("Tiffzy Checkout Preview Diagnosis & Fix Test Suite", () => {
                     customerName: "John Doe",
                     fulfillment: "pickup",
                     phone: "9876543210",
+                    paymentMethod: "CASH",
                 })
             );
-            expect(api.post).toHaveBeenCalledWith(
+            expect(api.post).not.toHaveBeenCalledWith(
                 "/payments/verify",
-                expect.objectContaining({
-                    orderId: 888,
-                    paymentMode: "CASH",
-                    status: "SUCCESS",
-                }),
+                expect.anything(),
                 expect.anything()
             );
         });
