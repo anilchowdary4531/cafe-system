@@ -6,7 +6,7 @@ import { updateItemStatus } from "../controllers/kot.controller.js";
 function createMockPrisma() {
   let nextKotId = 100;
   let nextItemId = 1000;
-  const restaurant = { id: 1, nextKotNumber: 1, kitchenHandsFreeMode: true, kitchenDefaultPrepMinutes: 15 };
+  const restaurant = { id: 1, nextKotNumber: 1, kitchenPrintServingMode: true, kitchenDefaultPrepMinutes: 15 };
   const order = { id: 50, restaurantId: 1, orderNo: "ORD-050", tableNo: "A1", status: "PLACED", priority: "NORMAL", createdAt: new Date() };
   const orderItems = [
     { id: 1, orderId: 50, menuItemId: 10, itemName: "Masala Dosa", qty: 1 },
@@ -101,7 +101,13 @@ function createMockPrisma() {
         return found;
       },
       updateMany: async ({ where, data }) => {
-        const found = kotItems.find((it) => it.id === where.id && (!where.status || it.status === where.status));
+        const matchesStatus = (it) => {
+          if (!where.status) return true;
+          if (typeof where.status === "string") return it.status === where.status;
+          if (Array.isArray(where.status?.in)) return where.status.in.includes(it.status);
+          return true;
+        };
+        const found = kotItems.find((it) => it.id === where.id && matchesStatus(it));
         if (!found) return { count: 0 };
         Object.assign(found, data);
         return { count: 1 };

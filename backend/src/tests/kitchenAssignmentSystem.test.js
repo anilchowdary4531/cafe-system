@@ -182,7 +182,7 @@ test("Kitchen Senior Chef Dispatch + Self-Pick System Integration Suite", async 
       restaurantId: restaurantA.id,
       mode: "SELF_PICK",
       scope: "BOTH",
-      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF" },
+      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF", designation: "SENIOR_CHEF" },
     });
     assert.equal(updated.mode, "SELF_PICK");
     assert.equal(updated.scope, "BOTH");
@@ -192,7 +192,7 @@ test("Kitchen Senior Chef Dispatch + Self-Pick System Integration Suite", async 
       restaurantId: restaurantA.id,
       mode: "DISPATCHER",
       scope: "ITEMS",
-      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF" },
+      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF", designation: "SENIOR_CHEF" },
     });
   });
 
@@ -202,7 +202,7 @@ test("Kitchen Senior Chef Dispatch + Self-Pick System Integration Suite", async 
       restaurantId: restaurantA.id,
       itemId: item1.id,
       chefId: chefRavi.id,
-      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF" },
+      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF", designation: "SENIOR_CHEF" },
     });
 
     assert.equal(result.ok, true);
@@ -225,7 +225,7 @@ test("Kitchen Senior Chef Dispatch + Self-Pick System Integration Suite", async 
           restaurantId: restaurantA.id,
           itemId: item2.id,
           chefId: chefOtherRest.id,
-          actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF" },
+          actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF", designation: "SENIOR_CHEF" },
         });
       },
       (err) => {
@@ -242,7 +242,7 @@ test("Kitchen Senior Chef Dispatch + Self-Pick System Integration Suite", async 
       restaurantId: restaurantA.id,
       itemId: item1.id,
       newChefId: chefSuresh.id,
-      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF" },
+      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF", designation: "SENIOR_CHEF" },
     });
 
     assert.equal(reassigned.ok, true);
@@ -259,7 +259,7 @@ test("Kitchen Senior Chef Dispatch + Self-Pick System Integration Suite", async 
       restaurantId: restaurantA.id,
       itemIds: [item2.id, item3.id],
       chefId: chefRavi.id,
-      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF" },
+      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF", designation: "SENIOR_CHEF" },
     });
 
     assert.equal(bulkRes.ok, true);
@@ -353,7 +353,7 @@ test("Kitchen Senior Chef Dispatch + Self-Pick System Integration Suite", async 
       restaurantId: restaurantA.id,
       mode: "SELF_PICK",
       scope: "BOTH",
-      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF" },
+      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF", designation: "SENIOR_CHEF" },
     });
 
     // Create a new unassigned item on KOT
@@ -408,7 +408,7 @@ test("Kitchen Senior Chef Dispatch + Self-Pick System Integration Suite", async 
       restaurantId: restaurantA.id,
       mode: "DISPATCHER",
       scope: "ITEMS",
-      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF" },
+      actor: { userId: seniorChef.id, userName: seniorChef.name, role: "CHEF", designation: "SENIOR_CHEF" },
     });
 
     const unassignedItem = await prisma.kitchenOrderTicketItem.create({

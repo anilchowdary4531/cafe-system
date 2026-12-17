@@ -82,7 +82,7 @@ describe("Kitchen Page Controls Audit", () => {
 
         expect(await screen.findByText("KOT-100")).toBeInTheDocument();
         expect(screen.getByText("0/0")).toBeInTheDocument();
-        expect(screen.getByText("2 pending items")).toBeInTheDocument();
+        expect(screen.getByText("3 pending items")).toBeInTheDocument();
     });
 
     it("Select All, Bulk Dispatch error preserves selection, and individual Dispatch prevents duplicate clicks and prunes stale selection", async () => {

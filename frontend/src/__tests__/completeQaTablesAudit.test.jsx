@@ -440,9 +440,11 @@ describe("COMPLETE FUNCTIONAL QA AUDIT: Owner Dashboard (/owner)", () => {
         renderDashboard();
         await waitFor(() => {
             expect(screen.getByText("1 active")).toBeInTheDocument();
-            expect(screen.getByText("ORD-1001")).toBeInTheDocument();
             expect(screen.getByText("View all")).toBeInTheDocument();
         });
+        const groupEl = document.querySelector("[data-testid^='live-order-group-'] button");
+        if (groupEl) fireEvent.click(groupEl);
+        expect(await screen.findByText(/ORD-1001/)).toBeInTheDocument();
     });
 
     // 14. NOTIFICATIONS

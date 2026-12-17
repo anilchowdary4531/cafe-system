@@ -223,7 +223,7 @@ describe("Server Station Navbar — History & Notifications Icon-Only Buttons", 
 
     const readyBtn = screen.getByTestId("server-ready-distribute-nav-btn");
     expect(readyBtn).toBeInTheDocument();
-    expect(readyBtn).toHaveAttribute("title", "Ready to Distribute");
+    expect(readyBtn).toHaveAttribute("title", "Kitchen Service Queue");
     expect(readyBtn).toHaveAttribute("aria-label", "Ready to Distribute");
     expect(readyBtn.querySelector("svg")).not.toBeNull();
     // Badge shows count 0

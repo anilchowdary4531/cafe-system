@@ -2155,14 +2155,7 @@ export default function Server() {
                 })
                 : await axios.post(`${API}/owner/${restaurantId}/orders`, payload);
             if (res.data?.success) {
-                if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
-                setRealtimeItemStatusOverrides((prev) => ({
-                    ...prev,
-                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
-                }));
-            }
-
-            showToast({
+                showToast({
                     title: "KOT Sent to Kitchen! 🍳",
                     message: `Order for Table ${selectedTable.tableNo} placed successfully.`,
                     variant: "success",
@@ -2174,13 +2167,6 @@ export default function Server() {
                 combinedRefreshTables?.({ force: true });
             }
         } catch (err) {
-            if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
-                setRealtimeItemStatusOverrides((prev) => ({
-                    ...prev,
-                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
-                }));
-            }
-
             showToast({ title: "Order Error", message: err.message || "Failed to send KOT.", variant: "error" });
         } finally {
             placingOrderRef.current = false;

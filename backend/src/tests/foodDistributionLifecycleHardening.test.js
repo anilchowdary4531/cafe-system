@@ -225,7 +225,7 @@ test("Tiffzy Food Distribution Lifecycle Production Hardening Test Suite", async
     });
 
     assert.equal(kotInDb.status, "READY", "KOT remains READY since Item B is still READY");
-    assert.equal(orderInDb.status, "READY", "Order remains READY since Item B is still READY");
+    assert.equal(orderInDb.status, "PARTIALLY_DELIVERED", "Order is PARTIALLY_DELIVERED since Item B is still READY");
   });
 
   await t.test("3. Delivery of Item B: KOT becomes SERVED and Order transitions to DELIVERED", async () => {

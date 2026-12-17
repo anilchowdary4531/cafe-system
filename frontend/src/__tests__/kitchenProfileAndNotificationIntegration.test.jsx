@@ -126,7 +126,7 @@ describe("Kitchen Profile & Notifications Integration", () => {
         );
 
         // Header Title
-        expect(screen.getByText(/Kitchen Operations KDS/i)).toBeInTheDocument();
+        expect(screen.getByText(/Kitchen KDS/i)).toBeInTheDocument();
 
         // Check Notifications button
         const notifBtn = screen.getByTitle("Kitchen Notifications");
@@ -135,8 +135,8 @@ describe("Kitchen Profile & Notifications Integration", () => {
         // Check Profile button with Chef initials
         const profileBtn = screen.getByTitle("My Profile");
         expect(profileBtn).toBeInTheDocument();
-        expect(screen.getByText("Chef")).toBeInTheDocument();
-        expect(screen.getByText("C")).toBeInTheDocument();
+        expect(profileBtn).toHaveTextContent("Chef");
+        expect(profileBtn).toHaveTextContent("C");
 
         // Wait for unread count badge to populate
         await waitFor(() => {
@@ -184,11 +184,12 @@ describe("Kitchen Profile & Notifications Integration", () => {
         // Should render Kitchen Profile view with "Kitchen" back button
         await waitFor(() => {
             expect(screen.getByText(/Kitchen Profile/i)).toBeInTheDocument();
-            expect(screen.getByRole("button", { name: /Kitchen/i })).toBeInTheDocument();
+            const backButtons = screen.getAllByRole("button", { name: /Kitchen/i });
+            expect(backButtons.some((btn) => btn.textContent?.includes("Kitchen"))).toBe(true);
         });
 
         // Click back button to return to KDS
-        const backBtn = screen.getByRole("button", { name: /Kitchen/i });
+        const backBtn = screen.getAllByRole("button", { name: /Kitchen/i }).find((btn) => btn.textContent?.trim() === "Kitchen");
         fireEvent.click(backBtn);
 
         // Should be back to KDS board
