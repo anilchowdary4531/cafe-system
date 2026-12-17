@@ -7,6 +7,7 @@ import { resolveMenuPricing } from "../services/menuPricingService.js";
 import { staffLoginRateLimiter } from "../middleware/rateLimiter.js";
 import { getLoginLockoutConfig } from "../services/staffAuthService.js";
 import { logAuditEvent } from "../services/auditLogService.js";
+import { resolveRestaurantBillingConfig } from "../services/billingService.js";
 
 export default async function publicRoutes(app, deps = {}) {
   const { prisma, buildQrTargetUrl, STAFF_ACCESS_MODULES } = deps || {};
@@ -995,19 +996,37 @@ export default async function publicRoutes(app, deps = {}) {
         });
       }
 
+      const resolvedBilling = resolveRestaurantBillingConfig(restaurant);
+      const activeTaxes = resolvedBilling.taxes.filter((t) => t.isEnabled !== false);
+      const activePercentTaxes = activeTaxes.filter((t) => String(t.type || "PERCENTAGE").toUpperCase() !== "FIXED");
+      const effectiveTaxEnabled = activeTaxes.length > 0;
+      const effectiveTaxPercent = activePercentTaxes.reduce((sum, t) => sum + Number(t.rate || 0), 0);
+      const effectiveTaxType = activePercentTaxes.some((t) => Boolean(t.isInclusive))
+        ? "INCLUSIVE"
+        : (restaurant.taxType || "EXCLUSIVE");
+
+      const activeCharges = resolvedBilling.charges.filter((c) => c.isEnabled !== false);
+      const activePercentCharges = activeCharges.filter((c) => String(c.type || "FIXED").toUpperCase() === "PERCENTAGE");
+      const effectiveServiceChargeEnabled = activeCharges.length > 0;
+      const effectiveServiceChargePercent = activePercentCharges.reduce((sum, c) => sum + Number(c.amount || 0), 0);
+
+      reply.header("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
       return {
         restaurant: {
           id: restaurant.id,
           name: restaurant.name,
           slug: restaurant.slug,
           upiId: restaurant.upiId || null,
-          taxEnabled: restaurant.taxEnabled,
-          taxType: restaurant.taxType,
-          defaultTaxPercent: restaurant.defaultTaxPercent,
-          serviceChargeEnabled: restaurant.serviceChargeEnabled,
-          serviceChargePercent: restaurant.serviceChargePercent,
-          gstEnabled: restaurant.taxEnabled,
-          taxPercent: restaurant.defaultTaxPercent,
+          timezone: restaurant.timezone || "Asia/Kolkata",
+          currency: restaurant.currency || "INR",
+          billingConfig: resolvedBilling,
+          taxEnabled: effectiveTaxEnabled,
+          taxType: effectiveTaxType,
+          defaultTaxPercent: effectiveTaxPercent,
+          serviceChargeEnabled: effectiveServiceChargeEnabled,
+          serviceChargePercent: effectiveServiceChargePercent,
+          gstEnabled: effectiveTaxEnabled,
+          taxPercent: effectiveTaxPercent,
           logo: restaurant.logoUrl,
           phone: restaurant.phone,
           email: restaurant.email,

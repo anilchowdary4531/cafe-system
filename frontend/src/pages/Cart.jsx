@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import CheckoutPrompt from "../components/CheckoutPrompt";
 import { useAuth } from "../context/AuthContext";
@@ -7,6 +7,7 @@ import { useRestaurantContext } from "../context/RestaurantContext";
 import useCachedGet from "../hooks/useCachedGet";
 import { resolveImageUrl } from "../utils/resolveImageUrl";
 import { buildRestaurantMenuPath } from "../utils/restaurantMenuNavigation";
+import { computeFrontendBill } from "../utils/billingPreview";
 import Footer from "../components/Footer";
 
 const FALLBACK_IMAGE = "https://images.unsplash.com/photo-1546069901-ba9599a7e63c";
@@ -32,17 +33,28 @@ export default function Cart() {
         0
     );
 
-    const { data: menuData } = useCachedGet(slug ? `/r/${slug}/menu` : "/r/_/menu", {
+    const { data: menuData, refresh: refreshMenuData } = useCachedGet(slug ? `/r/${slug}/menu` : "/r/_/menu", {
         enabled: Boolean(slug) && cart.length > 0,
-        ttlMs: 2 * 60_000,
-        staleMs: 30 * 60_000,
+        ttlMs: 0,
+        staleMs: 0,
         scope: `restaurant:${slug}`,
     });
 
-    const taxEnabled = Boolean(menuData?.restaurant?.taxEnabled || menuData?.restaurant?.defaultTaxPercent > 0);
-    const taxPercent = Number(menuData?.restaurant?.defaultTaxPercent || menuData?.restaurant?.taxPercent || 0);
-    const tax = taxEnabled ? (subtotal * taxPercent) / 100 : 0;
-    const total = subtotal + tax;
+    useEffect(() => {
+        if (slug && cart.length > 0) {
+            refreshMenuData?.({ force: true });
+        }
+    }, [slug, cart.length, refreshMenuData]);
+
+    const bill = useMemo(
+        () =>
+            computeFrontendBill({
+                subtotal,
+                restaurant: menuData?.restaurant || null,
+            }),
+        [subtotal, menuData?.restaurant]
+    );
+    const total = bill.total;
     const isCustomerLoggedIn = Boolean(customerToken || customer);
     const toMoney = (value) => {
         const n = Number(value || 0);
@@ -152,10 +164,39 @@ export default function Cart() {
                                         <span className="tabular-nums">₹{toMoney(subtotal)}</span>
                                     </div>
 
-                                    <div className="flex justify-between">
-                                        <span>{taxEnabled ? `Tax (${toMoney(taxPercent)}%)` : "Tax"}</span>
-                                        <span className="tabular-nums">₹{toMoney(tax)}</span>
-                                    </div>
+                                    {bill.taxes.length > 0 ? (
+                                        bill.taxes.map((t, idx) => (
+                                            <div key={`${t.name}-${idx}`} className="flex justify-between">
+                                                <span>
+                                                    {t.name || "Tax"}
+                                                    {t.rate ? ` (${t.rate}%)` : ""}
+                                                    {t.isInclusive ? " (Incl.)" : ""}
+                                                </span>
+                                                <span className="tabular-nums">₹{toMoney(t.amount)}</span>
+                                            </div>
+                                        ))
+                                    ) : (
+                                        <div className="flex justify-between">
+                                            <span>Tax (No tax configured)</span>
+                                            <span className="tabular-nums">₹0.00</span>
+                                        </div>
+                                    )}
+
+                                    {bill.charges.map((c, idx) => (
+                                        <div key={`${c.name}-${idx}`} className="flex justify-between">
+                                            <span>{c.name || "Charge"}</span>
+                                            <span className="tabular-nums">₹{toMoney(c.amount)}</span>
+                                        </div>
+                                    ))}
+
+                                    {bill.roundOff !== 0 && (
+                                        <div className="flex justify-between">
+                                            <span>Round Off</span>
+                                            <span className="tabular-nums">
+                                                {bill.roundOff > 0 ? `+₹${toMoney(bill.roundOff)}` : `-₹${toMoney(Math.abs(bill.roundOff))}`}
+                                            </span>
+                                        </div>
+                                    )}
                                 </div>
 
                                 <hr className="theme-border my-5" />

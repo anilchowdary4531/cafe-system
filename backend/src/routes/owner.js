@@ -3183,6 +3183,19 @@ export default async function ownerRoutes(app, deps = {}) {
       }
 
       const filteredData = Object.fromEntries(Object.entries(updates).filter(([, value]) => value !== undefined));
+      if (filteredData.billingConfig) {
+        const bcTaxes = Array.isArray(filteredData.billingConfig.taxes) ? filteredData.billingConfig.taxes : [];
+        const bcCharges = Array.isArray(filteredData.billingConfig.charges) ? filteredData.billingConfig.charges : [];
+        const activePctTaxes = bcTaxes.filter((t) => t.isEnabled !== false && String(t.type || "PERCENTAGE").toUpperCase() !== "FIXED");
+        const activePctCharges = bcCharges.filter((c) => c.isEnabled !== false && String(c.type || "FIXED").toUpperCase() === "PERCENTAGE");
+        filteredData.taxEnabled = bcTaxes.some((t) => t.isEnabled !== false);
+        filteredData.defaultTaxPercent = activePctTaxes.reduce((sum, t) => sum + Number(t.rate || 0), 0);
+        filteredData.taxType = activePctTaxes.some((t) => Boolean(t.isInclusive))
+          ? "INCLUSIVE"
+          : (filteredData.taxType || "EXCLUSIVE");
+        filteredData.serviceChargeEnabled = bcCharges.some((c) => c.isEnabled !== false);
+        filteredData.serviceChargePercent = activePctCharges.reduce((sum, c) => sum + Number(c.amount || 0), 0);
+      }
       if (filteredData.defaultTaxPercent !== undefined) filteredData.defaultTaxPercent = Number(filteredData.defaultTaxPercent);
       if (filteredData.serviceChargePercent !== undefined) filteredData.serviceChargePercent = Number(filteredData.serviceChargePercent);
       if (filteredData.nextInvoiceNumber !== undefined) filteredData.nextInvoiceNumber = Number(filteredData.nextInvoiceNumber);

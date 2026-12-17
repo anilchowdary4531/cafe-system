@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import axios from "axios";
+import { makeGetCacheKey } from "../../utils/apiClient";
+import { deleteCacheEntry } from "../../utils/localCache";
 import {
     AlertTriangle,
     Building2,
@@ -639,24 +641,29 @@ export default function OwnerSettings() {
                 0
             );
 
+            const hasBillingConfig = Boolean(form.billingConfig && (Array.isArray(form.billingConfig.taxes) || Array.isArray(form.billingConfig.charges)));
+
             const payload = {
                 ...form,
                 billingConfig: form.billingConfig,
-                taxEnabled: taxes.length > 0 ? taxes.some((t) => t.isEnabled) : Boolean(form.taxEnabled),
+                taxEnabled: hasBillingConfig ? taxes.some((t) => t.isEnabled) : Boolean(form.taxEnabled),
                 taxType: hasInclusive ? "INCLUSIVE" : form.taxType || "EXCLUSIVE",
-                defaultTaxPercent:
-                    taxes.length > 0 ? sumTaxRate : Number(form.defaultTaxPercent || 0),
-                serviceChargeEnabled:
-                    charges.length > 0
-                        ? charges.some((c) => c.isEnabled)
-                        : Boolean(form.serviceChargeEnabled),
-                serviceChargePercent:
-                    charges.length > 0 ? sumChargeRate : Number(form.serviceChargePercent || 0),
+                defaultTaxPercent: hasBillingConfig ? sumTaxRate : Number(form.defaultTaxPercent || 0),
+                serviceChargeEnabled: hasBillingConfig
+                    ? charges.some((c) => c.isEnabled)
+                    : Boolean(form.serviceChargeEnabled),
+                serviceChargePercent: hasBillingConfig
+                    ? sumChargeRate
+                    : Number(form.serviceChargePercent || 0),
                 nextInvoiceNumber: Number(form.nextInvoiceNumber || 1001),
             };
 
             const res = await axios.put(`${API}/owner/${restaurantId}/settings`, payload);
             const savedRest = res.data?.restaurant || payload;
+            const resolvedSlug = savedRest?.slug || form?.slug;
+            if (resolvedSlug) {
+                deleteCacheEntry(makeGetCacheKey({ url: `/r/${resolvedSlug}/menu`, scope: `restaurant:${resolvedSlug}` }));
+            }
             const normalized = normalizeFormState({
                 ...savedRest,
                 billingConfig: savedRest.billingConfig || form.billingConfig,

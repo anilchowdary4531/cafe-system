@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import axios from "axios";
 import io from "socket.io-client";
+import { computeFrontendBill } from "../../utils/billingPreview";
 import {
   Utensils,
   Search,
@@ -312,9 +313,8 @@ export default function CustomerQrLandingPage() {
   }, [cartItemsList]);
 
   const taxAmount = useMemo(() => {
-    if (!restaurant?.taxEnabled) return 0;
-    const rate = Number(restaurant.defaultTaxPercent || 5) / 100;
-    return cartSubtotal * rate;
+    const bill = computeFrontendBill({ subtotal: cartSubtotal, restaurant, orderType: "DINE_IN" });
+    return bill.tax;
   }, [restaurant, cartSubtotal]);
 
   const serviceChargeAmount = useMemo(() => {
@@ -1140,7 +1140,7 @@ export default function CustomerQrLandingPage() {
                 </div>
                 {restaurant?.taxEnabled && (
                   <div className="flex justify-between text-slate-600 font-medium">
-                    <span>GST Tax ({restaurant.defaultTaxPercent || 5}%)</span>
+                    <span>GST Tax ({Number(restaurant.defaultTaxPercent || 0)}%)</span>
                     <span className="font-bold text-slate-800">₹{Math.round(taxAmount)}</span>
                   </div>
                 )}

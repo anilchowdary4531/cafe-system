@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import axios from "axios";
+import { computeFrontendBill } from "../../utils/billingPreview";
 import {
   Utensils,
   Search,
@@ -146,10 +147,9 @@ export default function CustomerDigitalMenuPage() {
   }, [cartItemsList]);
 
   const taxAmount = useMemo(() => {
-    if (!restaurant?.taxEnabled) return 0;
-    const rate = Number(restaurant.defaultTaxPercent || 5) / 100;
-    return cartSubtotal * rate;
-  }, [restaurant, cartSubtotal]);
+    const bill = computeFrontendBill({ subtotal: cartSubtotal, restaurant, orderType: fulfillment });
+    return bill.tax;
+  }, [restaurant, cartSubtotal, fulfillment]);
 
   const serviceChargeAmount = useMemo(() => {
     if (!restaurant?.serviceChargeEnabled) return 0;
