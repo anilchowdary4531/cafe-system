@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
-import { Minus, Plus, Search, ShoppingBag, Trash2, UtensilsCrossed, X } from "lucide-react";
+import { ChefHat, LoaderCircle, Minus, Plus, Search, ShoppingBag, Trash2, UtensilsCrossed, X } from "lucide-react";
 import { API } from "../config";
 import { showToast } from "../utils/toast";
+import {
+    ActivePlacedOrdersSection,
+    CancelledOrdersSection,
+    getOrderTotal,
+} from "./ActivePlacedOrdersSection";
+import CancelOrderDialog from "./CancelOrderDialog";
 
 const formatMoney = (value) => {
     const amount = Number(value || 0);
@@ -12,7 +18,7 @@ const formatMoney = (value) => {
 
 /**
  * Shared Table Ordering & Send KOT to Kitchen Modal for Owner Panel (/owner and /owner/tables).
- * Reuses the exact Server Panel ordering workflow and POST /owner/:restaurantId/orders API.
+ * Matches the Server Panel ordering interface, individual active order cards, and order cancellation workflow.
  */
 export default function TableOrderModal({
     isOpen,
@@ -20,6 +26,7 @@ export default function TableOrderModal({
     table,
     restaurantId,
     onOrderSuccess,
+    onOrderCancelled,
     onOpenAssignServer,
 }) {
     const [menuItems, setMenuItems] = useState([]);
@@ -31,6 +38,15 @@ export default function TableOrderModal({
     const [orderNotes, setOrderNotes] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState("");
+
+    // Order cancellation state (mirrors Server Panel)
+    const [cancelOrderTarget, setCancelOrderTarget] = useState(null);
+    const [cancelReasonPreset, setCancelReasonPreset] = useState("Mistakenly placed");
+    const [cancelCustomReason, setCancelCustomReason] = useState("");
+    const [cancellingOrder, setCancellingOrder] = useState(false);
+    const [cancelError, setCancelError] = useState("");
+    const [cancelledOrderIds, setCancelledOrderIds] = useState([]);
+    const [sessionCancelledOrders, setSessionCancelledOrders] = useState([]);
 
     const submittingRef = useRef(false);
     const clientOperationIdRef = useRef(null);
@@ -74,6 +90,10 @@ export default function TableOrderModal({
             setSubmitError("");
             setSearchTerm("");
             setActiveCategory("ALL");
+            setCancelOrderTarget(null);
+            setCancelError("");
+            setCancelledOrderIds([]);
+            setSessionCancelledOrders([]);
             clientOperationIdRef.current = null;
         }
     }, [isOpen, table?.id]);
@@ -109,13 +129,21 @@ export default function TableOrderModal({
     }, [cartItems]);
 
     const activeOrders = useMemo(() => {
-        if (Array.isArray(table?.activeOrders)) return table.activeOrders;
-        if (Array.isArray(table?.activeSession?.orders)) return table.activeSession.orders;
-        return [];
-    }, [table]);
+        const raw = Array.isArray(table?.activeOrders)
+            ? table.activeOrders
+            : Array.isArray(table?.activeSession?.orders)
+            ? table.activeSession.orders
+            : [];
+        return raw.filter((ord) => {
+            if (!ord) return false;
+            if (String(ord.status || "").toUpperCase() === "CANCELLED") return false;
+            if (ord.id && cancelledOrderIds.includes(Number(ord.id))) return false;
+            return true;
+        });
+    }, [table, cancelledOrderIds]);
 
     const activeOrdersSubtotal = useMemo(() => {
-        return activeOrders.reduce((sum, ord) => sum + Number(ord?.total || 0), 0);
+        return activeOrders.reduce((sum, ord) => sum + getOrderTotal(ord), 0);
     }, [activeOrders]);
 
     const invalidateOperationId = () => {
@@ -169,6 +197,75 @@ export default function TableOrderModal({
             delete copy[itemId];
             return copy;
         });
+    };
+
+    const handleOpenCancelOrder = (order) => {
+        setCancelOrderTarget(order);
+        setCancelReasonPreset("Mistakenly placed");
+        setCancelCustomReason("");
+        setCancelError("");
+    };
+
+    const handleConfirmCancelOrder = async () => {
+        if (!cancelOrderTarget || !restaurantId || cancellingOrder) return;
+        const resolvedReason =
+            cancelReasonPreset === "Other"
+                ? String(cancelCustomReason || "").trim()
+                : String(cancelReasonPreset || "Mistakenly placed").trim();
+
+        if (!resolvedReason) {
+            showToast({
+                title: "Reason Required",
+                message: "Please enter a cancellation reason.",
+                variant: "warning",
+            });
+            return;
+        }
+
+        setCancellingOrder(true);
+        setCancelError("");
+        try {
+            const res = await axios.post(
+                `${API}/owner/${restaurantId}/orders/${cancelOrderTarget.id}/cancel`,
+                { reason: resolvedReason }
+            );
+
+            const cancelledOrder = res.data?.order || {
+                ...cancelOrderTarget,
+                status: "CANCELLED",
+                cancellationReason: resolvedReason,
+                cancelledAt: new Date().toISOString(),
+            };
+
+            const cancelledId = Number(cancelOrderTarget.id);
+            if (cancelledId) {
+                setCancelledOrderIds((prev) => (prev.includes(cancelledId) ? prev : [...prev, cancelledId]));
+            }
+            setSessionCancelledOrders((prev) => {
+                if (prev.some((o) => Number(o.id) === cancelledId)) return prev;
+                return [cancelledOrder, ...prev];
+            });
+
+            showToast({
+                title: res.data?.alreadyCancelled ? "Order Already Cancelled" : "Order Cancelled",
+                message: `Order #${cancelOrderTarget.orderNo || cancelOrderTarget.id} was cancelled (${resolvedReason}).`,
+                variant: "success",
+            });
+            setCancelOrderTarget(null);
+            setCancelError("");
+
+            if (onOrderCancelled) {
+                await onOrderCancelled(cancelledOrder);
+            } else if (onOrderSuccess) {
+                await onOrderSuccess(null);
+            }
+        } catch (err) {
+            const msg = err?.response?.data?.message || err?.message || "Failed to cancel order.";
+            setCancelError(msg);
+            showToast({ title: "Cancellation Failed", message: msg, variant: "error" });
+        } finally {
+            setCancellingOrder(false);
+        }
     };
 
     const handleSendKOT = async () => {
@@ -251,7 +348,7 @@ export default function TableOrderModal({
 
     return (
         <div
-            className="fixed inset-0 z-[120] flex items-center justify-center bg-black/65 p-3 sm:p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-black/65 p-2 sm:p-4 backdrop-blur-sm"
             onClick={onClose}
             role="dialog"
             aria-modal="true"
@@ -259,7 +356,7 @@ export default function TableOrderModal({
         >
             <div
                 onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-5xl rounded-2xl border border-[color:var(--app-border)]/40 bg-[color:var(--app-bg)] text-[color:var(--app-text)] shadow-2xl flex flex-col max-h-[92vh] overflow-hidden"
+                className="w-full max-w-6xl rounded-2xl border border-[color:var(--app-border)]/40 bg-white dark:bg-slate-900 text-[color:var(--app-text)] shadow-2xl flex flex-col max-h-[92vh] overflow-hidden"
             >
                 {/* Header */}
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[color:var(--app-border)]/40 px-4 sm:px-6 py-3.5 shrink-0">
@@ -277,11 +374,12 @@ export default function TableOrderModal({
                             </span>
                             <span className="theme-muted">•</span>
                             {assignedServerName ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-500">
-                                    Server: {assignedServerName}
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                    <span>👤 Assigned Server:</span>
+                                    <strong className="font-extrabold">{assignedServerName}</strong>
                                 </span>
                             ) : (
-                                <span className="inline-flex items-center gap-1.5 rounded-full bg-black/5 dark:bg-white/5 border border-[color:var(--app-border)]/40 px-2.5 py-0.5 text-[11px] theme-muted">
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-0.5 text-[11px] text-slate-500">
                                     No server assigned
                                     {onOpenAssignServer && (
                                         <button
@@ -297,8 +395,8 @@ export default function TableOrderModal({
                                     )}
                                 </span>
                             )}
-                            {(table.isOccupied || table.activeSession) && (
-                                <span className="inline-flex items-center rounded-full bg-blue-500/15 border border-blue-500/30 px-2 py-0.5 text-[10px] font-bold text-blue-400">
+                            {(table.isOccupied || table.activeSession || activeOrders.length > 0) && (
+                                <span className="inline-flex items-center rounded-full bg-blue-500/15 border border-blue-500/30 px-2 py-0.5 text-[10px] font-bold text-blue-600 dark:text-blue-400">
                                     Active Session
                                 </span>
                             )}
@@ -308,7 +406,7 @@ export default function TableOrderModal({
                     <button
                         type="button"
                         onClick={onClose}
-                        className="rounded-xl border border-[color:var(--app-border)]/40 p-2 theme-muted hover:text-[color:var(--app-text)] hover:bg-black/5 dark:hover:bg-white/5"
+                        className="rounded-xl border border-[color:var(--app-border)]/40 p-2 theme-muted hover:text-[color:var(--app-text)] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                         aria-label="Close order modal"
                     >
                         <X className="h-4 w-4" />
@@ -316,9 +414,9 @@ export default function TableOrderModal({
                 </div>
 
                 {/* Body */}
-                <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-3 overflow-hidden">
+                <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-3 overflow-y-auto lg:overflow-hidden">
                     {/* Left: Menu Browser */}
-                    <div className="lg:col-span-2 flex flex-col min-h-0 border-b lg:border-b-0 lg:border-r border-[color:var(--app-border)]/40 p-4 space-y-3 overflow-y-auto">
+                    <div className="lg:col-span-2 flex flex-col min-h-0 border-b lg:border-b-0 lg:border-r border-[color:var(--app-border)]/40 p-3.5 sm:p-4 space-y-3 lg:overflow-y-auto">
                         {/* Search + Categories */}
                         <div className="flex flex-col sm:flex-row gap-2 shrink-0">
                             <div className="relative flex-1">
@@ -333,15 +431,15 @@ export default function TableOrderModal({
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 shrink-0">
+                        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-1 shrink-0">
                             {categories.map((cat) => (
                                 <button
                                     key={cat}
                                     type="button"
                                     onClick={() => setActiveCategory(cat)}
-                                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition whitespace-nowrap ${
+                                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition whitespace-nowrap cursor-pointer ${
                                         activeCategory === cat
-                                            ? "bg-orange-500 text-black"
+                                            ? "bg-orange-500 text-white shadow-xs"
                                             : "theme-muted bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10"
                                     }`}
                                 >
@@ -364,7 +462,7 @@ export default function TableOrderModal({
                                 No matching menu items found.
                             </div>
                         ) : (
-                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                            <div className="grid grid-cols-2 min-[480px]:grid-cols-3 sm:grid-cols-4 gap-2.5 sm:gap-3">
                                 {filteredMenu.map((item) => {
                                     const unavailable = item.isAvailable === false;
                                     const inCartQty = cart[item.id]?.qty || 0;
@@ -374,26 +472,28 @@ export default function TableOrderModal({
                                             type="button"
                                             disabled={unavailable}
                                             onClick={() => handleAddToCart(item)}
-                                            className={`flex flex-col justify-between rounded-xl border p-3 text-left transition ${
+                                            className={`flex flex-col justify-between rounded-xl border p-2.5 text-left transition shadow-xs ${
                                                 unavailable
-                                                    ? "opacity-50 cursor-not-allowed border-[color:var(--app-border)]/30"
+                                                    ? "opacity-50 cursor-not-allowed border-gray-200 dark:border-slate-800 bg-gray-50 dark:bg-slate-900"
                                                     : inCartQty > 0
                                                     ? "border-orange-500 bg-orange-500/5 hover:bg-orange-500/10 cursor-pointer"
-                                                    : "border-[color:var(--app-border)]/40 hover:border-orange-500 cursor-pointer"
+                                                    : "border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-orange-500 cursor-pointer"
                                             }`}
                                         >
                                             <div>
                                                 <div className="flex items-start justify-between gap-1">
-                                                    <p className="font-bold text-xs line-clamp-2">{item.name}</p>
+                                                    <p className="font-bold text-xs text-[color:var(--app-text)] line-clamp-2">
+                                                        {item.name}
+                                                    </p>
                                                     {inCartQty > 0 && (
-                                                        <span className="shrink-0 rounded-full bg-orange-500 text-black px-1.5 py-0.5 text-[10px] font-extrabold">
+                                                        <span className="shrink-0 rounded-full bg-orange-500 text-white px-1.5 py-0.5 text-[10px] font-extrabold">
                                                             {inCartQty}
                                                         </span>
                                                     )}
                                                 </div>
                                                 <p className="text-[10px] theme-muted mt-0.5">{item.category}</p>
                                             </div>
-                                            <div className="flex justify-between items-center mt-3 pt-1.5 border-t border-[color:var(--app-border)]/30">
+                                            <div className="flex justify-between items-center mt-3 pt-1.5 border-t border-gray-100 dark:border-slate-800">
                                                 <span className="font-extrabold text-xs text-orange-500">
                                                     {formatMoney(item.price)}
                                                 </span>
@@ -401,7 +501,7 @@ export default function TableOrderModal({
                                                     className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${
                                                         unavailable
                                                             ? "bg-red-500/15 text-red-500"
-                                                            : "bg-orange-500 text-black"
+                                                            : "bg-orange-500 text-white"
                                                     }`}
                                                 >
                                                     {unavailable ? "Unavailable" : "+ Add"}
@@ -414,53 +514,52 @@ export default function TableOrderModal({
                         )}
                     </div>
 
-                    {/* Right: Cart & Send KOT */}
-                    <div className="flex flex-col min-h-0 p-4 bg-black/[0.02] dark:bg-white/[0.02] justify-between gap-3 overflow-y-auto">
+                    {/* Right: Table Cart & Active Placed Orders */}
+                    <div className="flex flex-col min-h-0 p-3.5 sm:p-4 bg-white dark:bg-slate-900 justify-between gap-3 lg:overflow-y-auto">
                         <div className="space-y-3 min-h-0 flex-1 flex flex-col">
-                            <div className="flex items-center justify-between border-b border-[color:var(--app-border)]/40 pb-2 shrink-0">
-                                <h4 className="font-bold text-sm flex items-center gap-1.5">
-                                    <ShoppingBag className="h-4 w-4 text-orange-500" />
-                                    <span>Table {table.tableNo} Cart</span>
-                                </h4>
-                                <span className="text-xs font-mono font-bold text-orange-500">
-                                    {cartItems.reduce((s, i) => s + i.qty, 0)} items
-                                </span>
+                            <div className="border-b border-[color:var(--app-border)]/40 pb-2 shrink-0">
+                                <div className="flex items-center justify-between">
+                                    <h4 className="font-bold text-sm flex items-center gap-1.5">
+                                        <ShoppingBag className="h-4 w-4 text-orange-500" />
+                                        <span>Table {table.tableNo} Cart</span>
+                                    </h4>
+                                    <span className="text-xs font-mono font-bold text-orange-500">
+                                        {cartItems.reduce((s, i) => s + i.qty, 0)} Items
+                                    </span>
+                                </div>
+                                {assignedServerName && (
+                                    <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mt-1 flex items-center gap-1">
+                                        <span>👤</span> Assigned Server: <strong>{assignedServerName}</strong>
+                                    </p>
+                                )}
                             </div>
 
-                            {/* Existing Active Orders on Occupied Table */}
-                            {activeOrders.length > 0 && (
-                                <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-2.5 space-y-1.5 shrink-0">
-                                    <div className="flex items-center justify-between text-[11px] font-bold text-sky-500">
-                                        <span>Active Orders ({activeOrders.length})</span>
-                                        <span className="font-mono">{formatMoney(activeOrdersSubtotal)}</span>
-                                    </div>
-                                    <div className="space-y-1 max-h-24 overflow-y-auto text-[11px]">
-                                        {activeOrders.map((ord) => (
-                                            <div key={ord.id || ord.orderNo} className="flex justify-between gap-2">
-                                                <span className="truncate font-medium">
-                                                    #{ord.orderNo || ord.id} ({ord.status})
-                                                </span>
-                                                <span className="font-mono shrink-0">{formatMoney(ord.total)}</span>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
+                            {/* Individual Active Placed Order Cards (Shared with Server Panel) */}
+                            <ActivePlacedOrdersSection
+                                activeOrders={activeOrders}
+                                subtotal={activeOrdersSubtotal}
+                                cancellingOrder={cancellingOrder}
+                                onCancelOrder={handleOpenCancelOrder}
+                                formatMoney={formatMoney}
+                            />
 
-                            {/* Cart Items */}
-                            <div className="flex-1 overflow-y-auto space-y-2 min-h-[120px]">
+                            {/* Cancelled Orders in Current Session */}
+                            <CancelledOrdersSection cancelledOrders={sessionCancelledOrders} />
+
+                            {/* New Cart Items */}
+                            <div className="flex-1 overflow-y-auto space-y-2 min-h-[100px]">
                                 {cartItems.length === 0 ? (
-                                    <p className="text-xs theme-muted text-center py-8">
-                                        Select menu items on the left to build the order.
+                                    <p className="text-xs theme-muted text-center py-6">
+                                        Select menu items on the left to build order.
                                     </p>
                                 ) : (
                                     cartItems.map((item) => (
                                         <div
                                             key={item.id}
-                                            className="flex items-center justify-between gap-2 rounded-xl border border-[color:var(--app-border)]/30 bg-[color:var(--app-bg)] p-2.5 text-xs"
+                                            className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-[color:var(--app-border)]/25 p-2.5 text-xs"
                                         >
                                             <div className="min-w-0 flex-1">
-                                                <p className="font-bold truncate">{item.name}</p>
+                                                <p className="font-bold text-slate-900 dark:text-white truncate">{item.name}</p>
                                                 <p className="text-[10px] theme-muted">
                                                     {formatMoney(item.price)} each
                                                 </p>
@@ -523,6 +622,15 @@ export default function TableOrderModal({
                                 </div>
                             )}
 
+                            {activeOrders.length > 0 && (
+                                <div className="flex justify-between items-center text-xs text-slate-600 dark:text-slate-300">
+                                    <span>Active Placed Orders Subtotal:</span>
+                                    <span className="font-mono font-bold text-slate-900 dark:text-white">
+                                        {formatMoney(activeOrdersSubtotal)}
+                                    </span>
+                                </div>
+                            )}
+
                             <div className="flex items-center justify-between text-sm font-bold">
                                 <span>Subtotal:</span>
                                 <span className="text-orange-500 font-mono text-base">{formatMoney(cartSubtotal)}</span>
@@ -532,14 +640,33 @@ export default function TableOrderModal({
                                 type="button"
                                 disabled={cartItems.length === 0 || submitting}
                                 onClick={handleSendKOT}
-                                className="w-full rounded-xl bg-orange-500 py-2.5 text-sm font-bold text-black hover:bg-orange-400 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                                className="w-full rounded-xl bg-orange-500 py-3 text-xs sm:text-sm font-bold text-white hover:bg-orange-600 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-sm flex items-center justify-center gap-2"
                             >
+                                {submitting ? (
+                                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                                ) : (
+                                    <ChefHat className="h-4 w-4" />
+                                )}
                                 {submitting ? "Sending KOT to Kitchen..." : "Send KOT to Kitchen"}
                             </button>
                         </div>
                     </div>
                 </div>
             </div>
+
+            {/* Cancel Order Confirmation Dialog (Shared with Server Panel) */}
+            <CancelOrderDialog
+                order={cancelOrderTarget}
+                tableNo={table?.tableNo}
+                cancelling={cancellingOrder}
+                error={cancelError}
+                reasonPreset={cancelReasonPreset}
+                customReason={cancelCustomReason}
+                onReasonPresetChange={setCancelReasonPreset}
+                onCustomReasonChange={setCancelCustomReason}
+                onClose={() => setCancelOrderTarget(null)}
+                onConfirm={handleConfirmCancelOrder}
+            />
         </div>
     );
 }

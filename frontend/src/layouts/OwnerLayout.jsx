@@ -443,120 +443,120 @@ const normalizeTableRows = (rows) => {
         list.push(item);
     }
     return list.map((table, index) => {
-            const rawSession = table?.activeSession || table?.session || null;
-            const sessionMatchesTable = Boolean(
-                rawSession &&
-                (!rawSession.tableId || String(rawSession.tableId) === String(table.id))
-            );
-            const activeSessionForTable = sessionMatchesTable ? rawSession : null;
+        const rawSession = table?.activeSession || table?.session || null;
+        const sessionMatchesTable = Boolean(
+            rawSession &&
+            (!rawSession.tableId || String(rawSession.tableId) === String(table.id))
+        );
+        const activeSessionForTable = sessionMatchesTable ? rawSession : null;
 
-            const rawActiveOrders = Array.isArray(table?.activeOrders)
-                ? table.activeOrders
-                      .filter((order) => {
-                          const orderTableId = order?.targetTableId || order?.tableId || order?.tableSession?.tableId;
-                          if (orderTableId) {
-                              return String(orderTableId) === String(table?.id);
-                          }
-                          return true;
-                      })
-                      .map((order) => ({
-                      id: order?.id,
-                      orderNo: order?.orderNo || "",
-                      status: String(order?.status || "").toUpperCase(),
-                      paymentStatus: String(order?.paymentStatus || order?.payment_status || "PENDING").toUpperCase(),
-                      createdAt: order?.createdAt || null,
-                      total: Number(order?.total || 0),
-                      items: Array.isArray(order?.items)
-                          ? order.items.map((item) => ({
-                                id: item?.id,
-                                itemName: String(item?.itemName || "").trim(),
-                                qty: Number(item?.qty || 0),
-                                price: Number(item?.price || 0),
-                                total: Number(item?.total || 0),
-                                status: String(item?.status || order?.status || "").toUpperCase(),
-                            }))
-                          : [],
-                  }))
-                : [];
+        const rawActiveOrders = Array.isArray(table?.activeOrders)
+            ? table.activeOrders
+                .filter((order) => {
+                    const orderTableId = order?.targetTableId || order?.tableId || order?.tableSession?.tableId;
+                    if (orderTableId) {
+                        return String(orderTableId) === String(table?.id);
+                    }
+                    return true;
+                })
+                .map((order) => ({
+                    id: order?.id,
+                    orderNo: order?.orderNo || "",
+                    status: String(order?.status || "").toUpperCase(),
+                    paymentStatus: String(order?.paymentStatus || order?.payment_status || "PENDING").toUpperCase(),
+                    createdAt: order?.createdAt || null,
+                    total: Number(order?.total || 0),
+                    items: Array.isArray(order?.items)
+                        ? order.items.map((item) => ({
+                            id: item?.id,
+                            itemName: String(item?.itemName || "").trim(),
+                            qty: Number(item?.qty || 0),
+                            price: Number(item?.price || 0),
+                            total: Number(item?.total || 0),
+                            status: String(item?.status || order?.status || "").toUpperCase(),
+                        }))
+                        : [],
+                }))
+            : [];
 
-            const seenActiveOrderIds = new Set();
-            const deduplicatedActiveOrders = [];
-            for (const ord of rawActiveOrders) {
-                const oid = ord?.id ? Number(ord.id) : null;
-                if (oid) {
-                    if (seenActiveOrderIds.has(oid)) continue;
-                    seenActiveOrderIds.add(oid);
-                }
-                deduplicatedActiveOrders.push(ord);
+        const seenActiveOrderIds = new Set();
+        const deduplicatedActiveOrders = [];
+        for (const ord of rawActiveOrders) {
+            const oid = ord?.id ? Number(ord.id) : null;
+            if (oid) {
+                if (seenActiveOrderIds.has(oid)) continue;
+                seenActiveOrderIds.add(oid);
             }
+            deduplicatedActiveOrders.push(ord);
+        }
 
-            const hasActiveOrders = deduplicatedActiveOrders.length > 0;
-            const hasActiveSession = Boolean(
-                activeSessionForTable &&
-                activeSessionForTable.status !== "CLOSED" &&
-                activeSessionForTable.status !== "CANCELLED"
-            );
-            const isDirty = table?.cleaningStatus === "DIRTY" || table?.status === "DIRTY";
-            const isOccupied = !isDirty && (hasActiveOrders || hasActiveSession);
-            const activeOrders = isOccupied ? deduplicatedActiveOrders : [];
-            const activeOrderCount = isOccupied ? activeOrders.length : 0;
-            const activeOrderStatus = isOccupied ? (activeOrders[0]?.status || null) : null;
+        const hasActiveOrders = deduplicatedActiveOrders.length > 0;
+        const hasActiveSession = Boolean(
+            activeSessionForTable &&
+            activeSessionForTable.status !== "CLOSED" &&
+            activeSessionForTable.status !== "CANCELLED"
+        );
+        const isDirty = table?.cleaningStatus === "DIRTY" || table?.status === "DIRTY";
+        const isOccupied = !isDirty && (hasActiveOrders || hasActiveSession);
+        const activeOrders = isOccupied ? deduplicatedActiveOrders : [];
+        const activeOrderCount = isOccupied ? activeOrders.length : 0;
+        const activeOrderStatus = isOccupied ? (activeOrders[0]?.status || null) : null;
 
-            const serverNameFromSession = isOccupied ? activeSessionForTable?.waiterName : null;
-            const serverIdFromSession = isOccupied ? activeSessionForTable?.waiterId : null;
-            const assignedServer = serverNameFromSession || (table?.assignedWaiterId ? (table?.assignedWaiterName || table?.assignedServer || null) : null);
-            const assignedWaiterName = serverNameFromSession || (table?.assignedWaiterId ? (table?.assignedWaiterName || null) : null);
-            const assignedWaiterId = serverIdFromSession || (table?.assignedWaiterId ? Number(table.assignedWaiterId) : null);
+        const serverNameFromSession = isOccupied ? activeSessionForTable?.waiterName : null;
+        const serverIdFromSession = isOccupied ? activeSessionForTable?.waiterId : null;
+        const assignedServer = serverNameFromSession || (table?.assignedWaiterId ? (table?.assignedWaiterName || table?.assignedServer || null) : null);
+        const assignedWaiterName = serverNameFromSession || (table?.assignedWaiterId ? (table?.assignedWaiterName || null) : null);
+        const assignedWaiterId = serverIdFromSession || (table?.assignedWaiterId ? Number(table.assignedWaiterId) : null);
 
-            const occupiedSince = isOccupied
-                ? (activeSessionForTable?.openedAt || activeSessionForTable?.createdAt || activeOrders[0]?.createdAt || null)
-                : null;
+        const occupiedSince = isOccupied
+            ? (activeSessionForTable?.openedAt || activeSessionForTable?.createdAt || activeOrders[0]?.createdAt || null)
+            : null;
 
-            return {
-                ...table,
-                tableNo: String(table?.tableNo || "").trim(),
-                cleaningStatus: isDirty ? "DIRTY" : (table?.cleaningStatus || "CLEAN"),
-                status: isDirty
-                    ? "DIRTY"
-                    : isOccupied
-                        ? (table?.status === "DELIVERED" || activeOrderStatus === "DELIVERED"
-                            ? "DELIVERED"
-                            : (table?.status && table?.status !== "AVAILABLE" && table?.status !== "DIRTY"
-                                ? table.status
-                                : "OCCUPIED"))
-                        : (table?.status === "RESERVED" || table?.isReserved ? "RESERVED" : "AVAILABLE"),
-                assignedWaiterId,
-                assignedWaiterName,
-                assignedServer,
-                isOccupied,
-                isReserved: Boolean(table?.isReserved || table?.is_reserved || table?.activeReservation || table?.upcomingReservation),
-                activeReservation: table?.activeReservation || null,
-                upcomingReservation: table?.upcomingReservation || null,
-                occupiedSince,
-                activeOrderCount,
-                activeItemCount: isOccupied ? activeOrders.reduce((sum, o) => sum + (Array.isArray(o.items) ? o.items.reduce((s, it) => s + Number(it.qty || 0), 0) : 0), 0) : 0,
-                activeOrderStatus,
-                paymentStatus: isOccupied ? (activeOrders[0]?.paymentStatus || null) : null,
-                lastOrderStatus: isOccupied ? String(activeOrders[activeOrders.length - 1]?.status || "").toUpperCase() : null,
-                lastPaymentStatus: isOccupied ? String(activeOrders[activeOrders.length - 1]?.paymentStatus || "").toUpperCase() : null,
-                lastOrderNo: isOccupied ? (activeOrders[activeOrders.length - 1]?.orderNo || "") : "",
-                lastOrderAt: isOccupied ? (activeOrders[activeOrders.length - 1]?.createdAt || null) : null,
-                activeOrders,
-                activeSession: activeSessionForTable,
-                occupancyAlertActive: Boolean(table?.occupancyAlertActive || activeSessionForTable?.occupancyAlertActive),
-                occupancyAlertTriggeredAt: table?.occupancyAlertTriggeredAt || activeSessionForTable?.occupancyAlertTriggeredAt || null,
-                occupancyAlertAcknowledgedAt: table?.occupancyAlertAcknowledgedAt || activeSessionForTable?.occupancyAlertAcknowledgedAt || null,
-                occupancyAlertAcknowledgedBy: table?.occupancyAlertAcknowledgedBy || activeSessionForTable?.occupancyAlertAcknowledgedBy || null,
-                occupancyAlertStatus: table?.occupancyAlertStatus || activeSessionForTable?.occupancyAlertStatus || null,
-                occupancyAlertAction: table?.occupancyAlertAction || activeSessionForTable?.occupancyAlertAction || null,
-                occupancyAlertId: table?.occupancyAlertId || activeSessionForTable?.occupancyAlertId || null,
-                isLongOccupancy: Boolean(table?.isLongOccupancy || activeSessionForTable?.isLongOccupancy),
-                assignmentKey: table?.id
-                    ? `table-id-${table.id}`
-                    : `table-no-${String(table?.tableNo || "").trim().toLowerCase() || index}`,
-                key: table?.id ? `table-id-${table.id}` : `${table?.tableNo || "table"}-${index}`,
-            };
-        })
+        return {
+            ...table,
+            tableNo: String(table?.tableNo || "").trim(),
+            cleaningStatus: isDirty ? "DIRTY" : (table?.cleaningStatus || "CLEAN"),
+            status: isDirty
+                ? "DIRTY"
+                : isOccupied
+                    ? (table?.status === "DELIVERED" || activeOrderStatus === "DELIVERED"
+                        ? "DELIVERED"
+                        : (table?.status && table?.status !== "AVAILABLE" && table?.status !== "DIRTY"
+                            ? table.status
+                            : "OCCUPIED"))
+                    : (table?.status === "RESERVED" || table?.isReserved ? "RESERVED" : "AVAILABLE"),
+            assignedWaiterId,
+            assignedWaiterName,
+            assignedServer,
+            isOccupied,
+            isReserved: Boolean(table?.isReserved || table?.is_reserved || table?.activeReservation || table?.upcomingReservation),
+            activeReservation: table?.activeReservation || null,
+            upcomingReservation: table?.upcomingReservation || null,
+            occupiedSince,
+            activeOrderCount,
+            activeItemCount: isOccupied ? activeOrders.reduce((sum, o) => sum + (Array.isArray(o.items) ? o.items.reduce((s, it) => s + Number(it.qty || 0), 0) : 0), 0) : 0,
+            activeOrderStatus,
+            paymentStatus: isOccupied ? (activeOrders[0]?.paymentStatus || null) : null,
+            lastOrderStatus: isOccupied ? String(activeOrders[activeOrders.length - 1]?.status || "").toUpperCase() : null,
+            lastPaymentStatus: isOccupied ? String(activeOrders[activeOrders.length - 1]?.paymentStatus || "").toUpperCase() : null,
+            lastOrderNo: isOccupied ? (activeOrders[activeOrders.length - 1]?.orderNo || "") : "",
+            lastOrderAt: isOccupied ? (activeOrders[activeOrders.length - 1]?.createdAt || null) : null,
+            activeOrders,
+            activeSession: activeSessionForTable,
+            occupancyAlertActive: Boolean(table?.occupancyAlertActive || activeSessionForTable?.occupancyAlertActive),
+            occupancyAlertTriggeredAt: table?.occupancyAlertTriggeredAt || activeSessionForTable?.occupancyAlertTriggeredAt || null,
+            occupancyAlertAcknowledgedAt: table?.occupancyAlertAcknowledgedAt || activeSessionForTable?.occupancyAlertAcknowledgedAt || null,
+            occupancyAlertAcknowledgedBy: table?.occupancyAlertAcknowledgedBy || activeSessionForTable?.occupancyAlertAcknowledgedBy || null,
+            occupancyAlertStatus: table?.occupancyAlertStatus || activeSessionForTable?.occupancyAlertStatus || null,
+            occupancyAlertAction: table?.occupancyAlertAction || activeSessionForTable?.occupancyAlertAction || null,
+            occupancyAlertId: table?.occupancyAlertId || activeSessionForTable?.occupancyAlertId || null,
+            isLongOccupancy: Boolean(table?.isLongOccupancy || activeSessionForTable?.isLongOccupancy),
+            assignmentKey: table?.id
+                ? `table-id-${table.id}`
+                : `table-no-${String(table?.tableNo || "").trim().toLowerCase() || index}`,
+            key: table?.id ? `table-id-${table.id}` : `${table?.tableNo || "table"}-${index}`,
+        };
+    })
         .sort((a, b) =>
             String(a.tableNo || "").localeCompare(String(b.tableNo || ""), undefined, {
                 numeric: true,
@@ -802,6 +802,11 @@ export default function OwnerLayout() {
     const [receiptActionError, setReceiptActionError] = useState("");
     const [tablePopoverPlacement, setTablePopoverPlacement] = useState({});
     const [selectedLiveOrder, setSelectedLiveOrder] = useState(null);
+    const [cancelOrderTarget, setCancelOrderTarget] = useState(null);
+    const [cancelReasonPreset, setCancelReasonPreset] = useState("Mistakenly placed");
+    const [cancelCustomReason, setCancelCustomReason] = useState("");
+    const [cancellingOrder, setCancellingOrder] = useState(false);
+    const [cancelOrderError, setCancelOrderError] = useState("");
     const [printedTableKeys, setPrintedTableKeys] = useState(() => new Set());
     const [tableGroups, setTableGroups] = useState({});
     const [groupCatalog, setGroupCatalog] = useState([]);
@@ -821,7 +826,7 @@ export default function OwnerLayout() {
             const clamped = Math.min(180, Math.max(40, next));
             try {
                 localStorage.setItem("owner_table_zoom_level", String(clamped));
-            } catch {}
+            } catch { }
             return clamped;
         });
     };
@@ -840,7 +845,7 @@ export default function OwnerLayout() {
             const next = !prev;
             try {
                 localStorage.setItem("owner_show_online_orders_panel", String(next));
-            } catch {}
+            } catch { }
             return next;
         });
     };
@@ -885,7 +890,7 @@ export default function OwnerLayout() {
                     setIsTobaccoApproved(false);
                 }
             })
-            .catch(() => {});
+            .catch(() => { });
     }, [restaurantId]);
 
     const navItems = [
@@ -1128,7 +1133,7 @@ export default function OwnerLayout() {
                     setUnreadCount(res.data.count);
                     return;
                 }
-            } catch (_) {}
+            } catch (_) { }
             if (isMounted) setUnreadCount(getOwnerUnreadCount());
         };
 
@@ -1352,19 +1357,21 @@ export default function OwnerLayout() {
                 setTableOverview((prev) => {
                     const updatedTables = (prev.tables || []).map((t) => {
                         if (Number(t.id) !== targetId) return t;
-                        const nextSession = t.activeSession
-                            ? {
-                                ...t.activeSession,
-                                occupancyAlertTriggeredAt: session.occupancyAlertTriggeredAt ?? t.activeSession.occupancyAlertTriggeredAt,
-                                occupancyAlertAcknowledgedAt: session.occupancyAlertAcknowledgedAt ?? t.activeSession.occupancyAlertAcknowledgedAt,
-                                occupancyAlertAcknowledgedBy: session.occupancyAlertAcknowledgedBy ?? t.activeSession.occupancyAlertAcknowledgedBy,
-                                occupancyAlertStatus: session.occupancyAlertStatus ?? t.activeSession.occupancyAlertStatus,
-                                occupancyAlertAction: session.occupancyAlertAction ?? t.activeSession.occupancyAlertAction,
-                                occupancyAlertActive: typeof session.occupancyAlertActive === "boolean" ? session.occupancyAlertActive : t.activeSession.occupancyAlertActive,
-                            }
-                            : t.activeSession;
+                        const nextSession = {
+                            ...(t.activeSession || {}),
+                            ...session,
+                            occupancyAlertTriggeredAt: session.occupancyAlertTriggeredAt ?? t.activeSession?.occupancyAlertTriggeredAt ?? null,
+                            occupancyAlertAcknowledgedAt: session.occupancyAlertAcknowledgedAt ?? t.activeSession?.occupancyAlertAcknowledgedAt ?? null,
+                            occupancyAlertAcknowledgedBy: session.occupancyAlertAcknowledgedBy ?? t.activeSession?.occupancyAlertAcknowledgedBy ?? null,
+                            occupancyAlertStatus: session.occupancyAlertStatus ?? t.activeSession?.occupancyAlertStatus ?? null,
+                            occupancyAlertAction: session.occupancyAlertAction ?? t.activeSession?.occupancyAlertAction ?? null,
+                            occupancyAlertActive: typeof session.occupancyAlertActive === "boolean" ? session.occupancyAlertActive : Boolean(t.activeSession?.occupancyAlertActive),
+                        };
                         return {
                             ...t,
+                            isOccupied: true,
+                            status: !t.status || t.status === "AVAILABLE" ? "OCCUPIED" : t.status,
+                            occupiedSince: t.occupiedSince || session.openedAt || session.createdAt || null,
                             activeSession: nextSession,
                             occupancyAlertTriggeredAt: session.occupancyAlertTriggeredAt ?? t.occupancyAlertTriggeredAt,
                             occupancyAlertAcknowledgedAt: session.occupancyAlertAcknowledgedAt ?? t.occupancyAlertAcknowledgedAt,
@@ -1374,7 +1381,7 @@ export default function OwnerLayout() {
                             occupancyAlertActive: typeof session.occupancyAlertActive === "boolean" ? session.occupancyAlertActive : t.occupancyAlertActive,
                         };
                     });
-                    return { ...prev, tables: updatedTables };
+                    return { ...prev, occupied: updatedTables.filter((t) => t.isOccupied).length, tables: updatedTables };
                 });
             }
             if (session && (!session.status || session.status === "CLOSED" || session.status === "CANCELLED")) {
@@ -1432,7 +1439,7 @@ export default function OwnerLayout() {
                 seenNotificationIds.add(key);
             }
             setUnreadCount((c) => (typeof c === "number" ? c + 1 : 1));
-            playNotificationSound("default").catch(() => {});
+            playNotificationSound("default").catch(() => { });
             if (notif) {
                 appendOwnerNotification(notif);
                 window.dispatchEvent(new CustomEvent("notifications:updated"));
@@ -1448,7 +1455,12 @@ export default function OwnerLayout() {
         socket.on("order:created", handleNewOrder);
         socket.on("new_order", handleNewOrder);
         socket.on("order:updated", loadTableOverview);
+        socket.on("order:cancelled", loadTableOverview);
         socket.on("order:status_updated", loadTableOverview);
+        socket.on("order.status.updated", loadTableOverview);
+        socket.on("kot:created", loadTableOverview);
+        socket.on("kot:updated", loadTableOverview);
+        socket.on("kot:status_updated", loadTableOverview);
         socket.on("food:delivered", loadTableOverview);
         socket.on("server.item.delivered", loadTableOverview);
         socket.on("kot:item_updated", loadTableOverview);
@@ -1468,7 +1480,12 @@ export default function OwnerLayout() {
             socket.off("order:created", handleNewOrder);
             socket.off("new_order", handleNewOrder);
             socket.off("order:updated", loadTableOverview);
+            socket.off("order:cancelled", loadTableOverview);
             socket.off("order:status_updated", loadTableOverview);
+            socket.off("order.status.updated", loadTableOverview);
+            socket.off("kot:created", loadTableOverview);
+            socket.off("kot:updated", loadTableOverview);
+            socket.off("kot:status_updated", loadTableOverview);
             socket.off("food:delivered", loadTableOverview);
             socket.off("server.item.delivered", loadTableOverview);
             socket.off("kot:item_updated", loadTableOverview);
@@ -1563,7 +1580,7 @@ export default function OwnerLayout() {
         // Clean up legacy localStorage key so stale table assignments are never resurrected
         try {
             localStorage.removeItem(getTableStaffStorageKey(restaurantId));
-        } catch (_) {}
+        } catch (_) { }
 
         setTableAssignments({});
         setAssignmentsHydrated(true);
@@ -1917,7 +1934,7 @@ export default function OwnerLayout() {
         });
         const hasActivePrepOrders = activeOrders.some((o) => {
             const st = String(o?.status || "").toUpperCase();
-            return st === "PENDING" || st === "CONFIRMED" || st === "PREPARING" || st === "READY";
+            return ["PLACED", "PENDING", "ACCEPTED", "CONFIRMED", "PREPARING", "READY", "PARTIALLY_DELIVERED"].includes(st);
         });
 
         if (!options.force && (hasUnpaidOrders || hasActivePrepOrders)) {
@@ -2306,6 +2323,80 @@ export default function OwnerLayout() {
         0
     );
 
+    const isOrderCancellable = (order) => {
+        if (!order?.id) return false;
+        const st = String(order.status || "").toUpperCase();
+        return !["CANCELLED", "DELIVERED", "SERVED", "COMPLETED"].includes(st);
+    };
+
+    const openCancelOrderModal = (order) => {
+        if (!order) return;
+        setCancelOrderTarget(order);
+        setCancelReasonPreset("Mistakenly placed");
+        setCancelCustomReason("");
+        setCancelOrderError("");
+    };
+
+    const handleConfirmCancelOrder = async () => {
+        if (!cancelOrderTarget?.id || !restaurantId || cancellingOrder) return;
+        const resolvedReason =
+            cancelReasonPreset === "Other"
+                ? String(cancelCustomReason || "").trim()
+                : String(cancelReasonPreset || "Mistakenly placed").trim();
+
+        if (!resolvedReason) {
+            setCancelOrderError("Please enter a cancellation reason.");
+            return;
+        }
+
+        setCancellingOrder(true);
+        setCancelOrderError("");
+        try {
+            const res = await axios.post(`${API}/owner/${restaurantId}/orders/${cancelOrderTarget.id}/cancel`, {
+                reason: resolvedReason,
+                changedByName: user?.name || user?.email || "Owner",
+            });
+
+            const cancelledId = Number(cancelOrderTarget.id);
+            setTableOverview((prev) => {
+                const updatedTables = (prev.tables || []).map((t) => {
+                    const list = Array.isArray(t.activeOrders) ? t.activeOrders : [];
+                    if (!list.some((o) => Number(o.id) === cancelledId)) return t;
+                    const remaining = list.filter((o) => Number(o.id) !== cancelledId);
+                    return {
+                        ...t,
+                        activeOrders: remaining,
+                        activeOrderCount: remaining.length,
+                    };
+                });
+                return { ...prev, tables: updatedTables };
+            });
+
+            if (selectedLiveOrder && Number(selectedLiveOrder.id) === cancelledId) {
+                setSelectedLiveOrder(null);
+            }
+
+            showToast({
+                title: res.data?.alreadyCancelled ? "Order Already Cancelled" : "Order Cancelled",
+                message: `Order #${cancelOrderTarget.orderNo || cancelOrderTarget.id} was cancelled (${resolvedReason}).`,
+                variant: "success",
+            });
+            setCancelOrderTarget(null);
+            setCancelOrderError("");
+            await refreshTableOverview();
+        } catch (err) {
+            const msg = err?.response?.data?.message || err?.message || "Failed to cancel order.";
+            setCancelOrderError(msg);
+            showToast({
+                title: "Cancellation Failed",
+                message: msg,
+                variant: "error",
+            });
+        } finally {
+            setCancellingOrder(false);
+        }
+    };
+
     useEffect(() => {
         if (!selectedLiveOrder) return undefined;
         const handleKeyDown = (event) => {
@@ -2467,10 +2558,9 @@ export default function OwnerLayout() {
                                     end={item.path === "/owner"}
                                     onClick={() => setSidebarOpen(false)}
                                     className={({ isActive }) =>
-                                        `flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl transition text-sm font-medium ${
-                                            isActive || isCurrentActive
-                                                ? "bg-gray-100 text-gray-900 font-bold border-l-4 border-gray-900 shadow-2xs"
-                                                : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+                                        `flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl transition text-sm font-medium ${isActive || isCurrentActive
+                                            ? "bg-gray-100 text-gray-900 font-bold border-l-4 border-gray-900 shadow-2xs"
+                                            : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
                                         }`
                                     }
                                 >
@@ -2541,15 +2631,15 @@ export default function OwnerLayout() {
                             </div>
 
                             {/* Right */}
-                            <div className="flex shrink-0 items-center gap-2">
-                                <p className="theme-muted max-w-[160px] truncate text-sm font-medium sm:max-w-[220px]">
+                            <div className="flex min-w-0 items-center gap-2">
+                                <p className="theme-muted min-w-0 max-w-[160px] truncate text-sm font-medium sm:max-w-[220px]">
                                     {restaurantName}
                                 </p>
                                 {access.orders && (
                                     <button
                                         type="button"
                                         onClick={() => navigate("/owner/billing")}
-                                        className="theme-icon-button rounded-2xl p-2.5 sm:p-3"
+                                        className="theme-icon-button shrink-0 rounded-2xl p-2.5 sm:p-3"
                                         title="Open billing desk"
                                         aria-label="Open billing desk"
                                     >
@@ -2560,7 +2650,7 @@ export default function OwnerLayout() {
                                     <button
                                         type="button"
                                         onClick={() => navigate("/owner/finance")}
-                                        className="theme-icon-button rounded-2xl p-2.5 sm:p-3"
+                                        className="theme-icon-button shrink-0 rounded-2xl p-2.5 sm:p-3"
                                         title="Open finance"
                                         aria-label="Open finance page"
                                     >
@@ -2571,7 +2661,7 @@ export default function OwnerLayout() {
                                     <button
                                         type="button"
                                         onClick={() => navigate("/owner/kitchen")}
-                                        className="theme-icon-button rounded-2xl p-2.5 sm:p-3"
+                                        className="theme-icon-button shrink-0 rounded-2xl p-2.5 sm:p-3"
                                         title="Kitchen Operations"
                                         aria-label="Open Kitchen Operations"
                                     >
@@ -2581,7 +2671,7 @@ export default function OwnerLayout() {
                                 {access.notifications && (
                                     <button
                                         onClick={() => navigate("/owner/notifications")}
-                                        className="theme-icon-button relative rounded-2xl p-2.5 sm:p-3"
+                                        className="theme-icon-button relative shrink-0 rounded-2xl p-2.5 sm:p-3"
                                     >
                                         <Bell size={18} />
                                         {unreadCount > 0 && (
@@ -2598,35 +2688,32 @@ export default function OwnerLayout() {
 
                 {showTableAssignmentStrip && (
                     <div
-                        className={`theme-nav border-b px-1 py-1.5 sm:px-2 w-full ${
-                            isDashboardRoute
-                                ? "flex-1 flex flex-col justify-start gap-3 min-h-[calc(100vh-65px)] min-h-[calc(100dvh-var(--dashboard-header-height,65px))]"
-                                : ""
-                        }`}
+                        className={`theme-nav border-b px-1 py-1.5 sm:px-2 w-full ${isDashboardRoute
+                            ? "flex-1 flex flex-col justify-start gap-3 min-h-[calc(100vh-65px)] min-h-[calc(100dvh-var(--dashboard-header-height,65px))]"
+                            : ""
+                            }`}
                         style={
                             isDashboardRoute
                                 ? {
-                                      minHeight: `calc(100dvh - ${dashboardHeaderHeight}px)`,
-                                      "--dashboard-header-height": `${dashboardHeaderHeight}px`,
-                                  }
+                                    minHeight: `calc(100dvh - ${dashboardHeaderHeight}px)`,
+                                    "--dashboard-header-height": `${dashboardHeaderHeight}px`,
+                                }
                                 : undefined
                         }
                     >
                         <div
                             className={
                                 isDashboardRoute
-                                    ? `flex-1 grid gap-4 ${
-                                          showOnlineOrdersPanel ? "xl:grid-cols-4" : "xl:grid-cols-1"
-                                      }`
+                                    ? `flex-1 grid gap-4 ${showOnlineOrdersPanel ? "xl:grid-cols-4" : "xl:grid-cols-1"
+                                    }`
                                     : "flex flex-col gap-2.5"
                             }
                         >
                             <div
                                 className={
                                     isDashboardRoute
-                                        ? `flex min-h-0 flex-1 flex-col gap-1.5 ${
-                                              showOnlineOrdersPanel ? "xl:col-span-3" : "xl:col-span-1 w-full"
-                                          }`
+                                        ? `flex min-h-0 flex-1 flex-col gap-1.5 ${showOnlineOrdersPanel ? "xl:col-span-3" : "xl:col-span-1 w-full"
+                                        }`
                                         : ""
                                 }
                             >
@@ -2691,11 +2778,10 @@ export default function OwnerLayout() {
                                                     <button
                                                         type="button"
                                                         onClick={() => setActiveGroupFilter("All")}
-                                                        className={`font-bold transition-all px-2.5 py-0.5 rounded-md ${
-                                                            activeGroupFilter === "All"
-                                                                ? "bg-[color:var(--app-primary)] text-white shadow-xs"
-                                                                : "text-[color:var(--app-muted)] hover:text-[color:var(--app-text)] hover:bg-black/5 dark:hover:bg-white/5"
-                                                        }`}
+                                                        className={`font-bold transition-all px-2.5 py-0.5 rounded-md ${activeGroupFilter === "All"
+                                                            ? "bg-[color:var(--app-primary)] text-white shadow-xs"
+                                                            : "text-[color:var(--app-muted)] hover:text-[color:var(--app-text)] hover:bg-black/5 dark:hover:bg-white/5"
+                                                            }`}
                                                     >
                                                         All ({tableOverview.total})
                                                     </button>
@@ -2708,11 +2794,10 @@ export default function OwnerLayout() {
                                                                 key={groupName}
                                                                 type="button"
                                                                 onClick={() => setActiveGroupFilter(groupName)}
-                                                                className={`font-bold transition-all px-2.5 py-0.5 rounded-md ${
-                                                                    isSelected
-                                                                        ? "bg-[color:var(--app-primary)] text-white shadow-xs"
-                                                                        : "text-[color:var(--app-muted)] hover:text-[color:var(--app-text)] hover:bg-black/5 dark:hover:bg-white/5"
-                                                                }`}
+                                                                className={`font-bold transition-all px-2.5 py-0.5 rounded-md ${isSelected
+                                                                    ? "bg-[color:var(--app-primary)] text-white shadow-xs"
+                                                                    : "text-[color:var(--app-muted)] hover:text-[color:var(--app-text)] hover:bg-black/5 dark:hover:bg-white/5"
+                                                                    }`}
                                                             >
                                                                 {groupName} ({count})
                                                             </button>
@@ -2763,11 +2848,10 @@ export default function OwnerLayout() {
                                                 <button
                                                     type="button"
                                                     onClick={toggleOnlineOrdersPanel}
-                                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border transition shadow-xs ${
-                                                        showOnlineOrdersPanel
-                                                            ? "border-[color:var(--app-border)]/40 bg-black/5 dark:bg-white/5 text-[color:var(--app-muted)] hover:text-[color:var(--app-text)]"
-                                                            : "border-amber-500/40 bg-amber-500/15 text-amber-500 hover:bg-amber-500/25"
-                                                    }`}
+                                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border transition shadow-xs ${showOnlineOrdersPanel
+                                                        ? "border-[color:var(--app-border)]/40 bg-black/5 dark:bg-white/5 text-[color:var(--app-muted)] hover:text-[color:var(--app-text)]"
+                                                        : "border-amber-500/40 bg-amber-500/15 text-amber-500 hover:bg-amber-500/25"
+                                                        }`}
                                                     title={showOnlineOrdersPanel ? "Hide Live Orders Column" : "Show Live Orders Column"}
                                                 >
                                                     {showOnlineOrdersPanel ? <EyeOff size={13} /> : <Eye size={13} />}
@@ -2813,9 +2897,8 @@ export default function OwnerLayout() {
                                                 return (
                                                     <section
                                                         key={groupName}
-                                                        className={`relative flex flex-col gap-1 py-0 ${
-                                                            sectionHasActivePopover ? "z-40" : "z-0"
-                                                        }`}
+                                                        className={`relative flex flex-col gap-1 py-0 ${sectionHasActivePopover ? "z-40" : "z-0"
+                                                            }`}
                                                     >
                                                         <div className="flex items-center justify-between gap-2 border-b border-[color:var(--app-border)]/50 pb-0.5">
                                                             <div className="flex items-center gap-2">
@@ -2842,819 +2925,825 @@ export default function OwnerLayout() {
                                                             style={
                                                                 isDashboardRoute
                                                                     ? {
-                                                                          gridTemplateColumns: `repeat(auto-fill, minmax(${Math.max(
-                                                                              50,
-                                                                              Math.round(130 * (tableZoom / 100))
-                                                                          )}px, 1fr))`,
-                                                                      }
+                                                                        gridTemplateColumns: `repeat(auto-fill, minmax(${Math.max(
+                                                                            50,
+                                                                            Math.round(130 * (tableZoom / 100))
+                                                                        )}px, 1fr))`,
+                                                                    }
                                                                     : undefined
                                                             }
                                                         >
                                                             {groupTables.map((table) => {
-                                                 const assignmentKey = String(
-                                                     table.assignmentKey || (table.id ? `table-id-${table.id}` : table.key)
-                                                 );
-                                                 const idKey = table.id ? `table-id-${table.id}` : null;
-                                                 const localAssigned = idKey ? tableAssignments[idKey] || "" : "";
-                                                 const isExplicitlyFree = table.status === "AVAILABLE" || table.isOccupied === false;
-                                                 const assignedStaffId = isExplicitlyFree
-                                                     ? (table.assignedWaiterId ? String(table.assignedWaiterId) : "")
-                                                     : String(
-                                                         table.assignedWaiterId ||
-                                                         table.activeSession?.waiterId ||
-                                                         localAssigned ||
-                                                         ""
-                                                     );
-                                                 const fallbackStaffName = table.assignedWaiterName || table.activeSession?.waiterName || (assignedStaffId ? "Server" : "");
-                                                 const assignedStaff = assignedStaffId
-                                                     ? staffById.get(assignedStaffId) || { id: assignedStaffId, name: fallbackStaffName || `Server`, role: "STAFF" }
-                                                     : null;
-                                                const assignedStaffLabel = assignedStaff
-                                                    ? getStaffDisplayLabel(assignedStaff)
-                                                    : "";
-                                                const isDropTarget =
-                                                    Boolean(draggedStaffId) &&
-                                                    dragOverTableKey === assignmentKey;
-                                                const tableLabel = table.tableNo || "--";
-                                                const occupiedFor = formatOccupiedDuration(
-                                                    table.occupiedSince
-                                                );
-                                                const isOrdersOpen =
-                                                    openOrdersTableKey === assignmentKey;
-                                                const isStaffOpen =
-                                                    openStaffTableKey === assignmentKey;
-                                                const isMoreOpen = openMoreTableKey === assignmentKey;
-                                                const activeOrders = Array.isArray(table.activeOrders)
-                                                    ? table.activeOrders
-                                                    : [];
-                                                const tableReceiptTotal = activeOrders.reduce(
-                                                    (sum, order) => sum + getReceiptOrderTotal(order),
-                                                    0
-                                                );
-                                                const isCompletingThisTable =
-                                                    completingTableKey === assignmentKey;
-                                                const tableStateKey = resolveTableState(table, printedTableKeys);
-                                                const tableCardBadge = resolveTableCardBadge(table, tableStateKey, printedTableKeys);
-                                                const tableStateClassToken =
-                                                    toTableStateClassToken(tableStateKey);
-                                                const ordersPlacement = tablePopoverPlacement[`orders:${assignmentKey}`];
-                                                const staffPlacement = tablePopoverPlacement[`staff:${assignmentKey}`];
-                                                const morePlacement = tablePopoverPlacement[`more:${assignmentKey}`];
+                                                                const assignmentKey = String(
+                                                                    table.assignmentKey || (table.id ? `table-id-${table.id}` : table.key)
+                                                                );
+                                                                const idKey = table.id ? `table-id-${table.id}` : null;
+                                                                const localAssigned = idKey ? tableAssignments[idKey] || "" : "";
+                                                                const isExplicitlyFree = table.status === "AVAILABLE" || table.isOccupied === false;
+                                                                const assignedStaffId = isExplicitlyFree
+                                                                    ? (table.assignedWaiterId ? String(table.assignedWaiterId) : "")
+                                                                    : String(
+                                                                        table.assignedWaiterId ||
+                                                                        table.activeSession?.waiterId ||
+                                                                        localAssigned ||
+                                                                        ""
+                                                                    );
+                                                                const fallbackStaffName = table.assignedWaiterName || table.activeSession?.waiterName || (assignedStaffId ? "Server" : "");
+                                                                const assignedStaff = assignedStaffId
+                                                                    ? staffById.get(assignedStaffId) || { id: assignedStaffId, name: fallbackStaffName || `Server`, role: "STAFF" }
+                                                                    : null;
+                                                                const assignedStaffLabel = assignedStaff
+                                                                    ? getStaffDisplayLabel(assignedStaff)
+                                                                    : "";
+                                                                const isDropTarget =
+                                                                    Boolean(draggedStaffId) &&
+                                                                    dragOverTableKey === assignmentKey;
+                                                                const tableLabel = table.tableNo || "--";
+                                                                const occupiedFor = formatOccupiedDuration(
+                                                                    table.occupiedSince
+                                                                );
+                                                                const isOrdersOpen =
+                                                                    openOrdersTableKey === assignmentKey;
+                                                                const isStaffOpen =
+                                                                    openStaffTableKey === assignmentKey;
+                                                                const isMoreOpen = openMoreTableKey === assignmentKey;
+                                                                const activeOrders = Array.isArray(table.activeOrders)
+                                                                    ? table.activeOrders
+                                                                    : [];
+                                                                const tableReceiptTotal = activeOrders.reduce(
+                                                                    (sum, order) => sum + getReceiptOrderTotal(order),
+                                                                    0
+                                                                );
+                                                                const isCompletingThisTable =
+                                                                    completingTableKey === assignmentKey;
+                                                                const tableStateKey = resolveTableState(table, printedTableKeys);
+                                                                const tableCardBadge = resolveTableCardBadge(table, tableStateKey, printedTableKeys);
+                                                                const tableStateClassToken =
+                                                                    toTableStateClassToken(tableStateKey);
+                                                                const ordersPlacement = tablePopoverPlacement[`orders:${assignmentKey}`];
+                                                                const staffPlacement = tablePopoverPlacement[`staff:${assignmentKey}`];
+                                                                const morePlacement = tablePopoverPlacement[`more:${assignmentKey}`];
 
-                                                const ordersPopoverYClass = toPopoverYClass(ordersPlacement || "bottom");
-                                                const ordersPopoverXClass = toPopoverXClass(ordersPlacement);
+                                                                const ordersPopoverYClass = toPopoverYClass(ordersPlacement || "bottom");
+                                                                const ordersPopoverXClass = toPopoverXClass(ordersPlacement);
 
-                                                const staffPopoverYClass = toPopoverYClass(staffPlacement || "bottom");
-                                                const staffPopoverXClass = toPopoverXClass(staffPlacement);
+                                                                const staffPopoverYClass = toPopoverYClass(staffPlacement || "bottom");
+                                                                const staffPopoverXClass = toPopoverXClass(staffPlacement);
 
-                                                const morePopoverYClass = toPopoverYClass(morePlacement || "bottom");
-                                                const morePopoverXClass = toPopoverXClass(morePlacement);
-                                                const openStaffSelector = (event) => {
-                                                    event.stopPropagation();
-                                                    setPopoverPlacementFor("staff", assignmentKey, event);
-                                                    setOpenStaffTableKey((prev) =>
-                                                        prev === assignmentKey ? "" : assignmentKey
-                                                    );
-                                                    setOpenOrdersTableKey("");
-                                                    setOpenMoreTableKey("");
-                                                    setReceiptActionError("");
-                                                };
+                                                                const morePopoverYClass = toPopoverYClass(morePlacement || "bottom");
+                                                                const morePopoverXClass = toPopoverXClass(morePlacement);
+                                                                const openStaffSelector = (event) => {
+                                                                    event.stopPropagation();
+                                                                    setPopoverPlacementFor("staff", assignmentKey, event);
+                                                                    setOpenStaffTableKey((prev) =>
+                                                                        prev === assignmentKey ? "" : assignmentKey
+                                                                    );
+                                                                    setOpenOrdersTableKey("");
+                                                                    setOpenMoreTableKey("");
+                                                                    setReceiptActionError("");
+                                                                };
 
-                                                const hasAnyPopoverOpen = isOrdersOpen || isStaffOpen || isMoreOpen;
-                                                const occupiedMinutes = table.occupiedSince
-                                                    ? Math.max(0, Math.floor((Date.now() - new Date(table.occupiedSince).getTime()) / 60000))
-                                                    : 0;
-                                                const isOccupancyAck = Boolean(
-                                                    table.occupancyAlertAcknowledgedAt ||
-                                                    table.activeSession?.occupancyAlertAcknowledgedAt ||
-                                                    table.occupancyAlertStatus === "ACKNOWLEDGED" ||
-                                                    table.occupancyAlertStatus === "RESOLVED"
-                                                );
-                                                const showLongOccupancyAlert =
-                                                    table.isOccupied &&
-                                                    !isOccupancyAck &&
-                                                    (Boolean(table.occupancyAlertActive) ||
-                                                        Boolean(table.activeSession?.occupancyAlertActive) ||
-                                                        occupiedMinutes >= 90);
+                                                                const hasAnyPopoverOpen = isOrdersOpen || isStaffOpen || isMoreOpen;
+                                                                const occupiedMinutes = table.occupiedSince
+                                                                    ? Math.max(0, Math.floor((Date.now() - new Date(table.occupiedSince).getTime()) / 60000))
+                                                                    : 0;
+                                                                const isOccupancyAck = Boolean(
+                                                                    table.occupancyAlertAcknowledgedAt ||
+                                                                    table.activeSession?.occupancyAlertAcknowledgedAt ||
+                                                                    table.occupancyAlertStatus === "ACKNOWLEDGED" ||
+                                                                    table.occupancyAlertStatus === "RESOLVED"
+                                                                );
+                                                                const showLongOccupancyAlert =
+                                                                    table.isOccupied &&
+                                                                    !isOccupancyAck &&
+                                                                    (Boolean(table.occupancyAlertActive) ||
+                                                                        Boolean(table.activeSession?.occupancyAlertActive) ||
+                                                                        occupiedMinutes >= 90);
 
-                                                return (
-                                                    <div
-                                                        key={table.key}
-                                                        data-table-card="true"
-                                                        onClick={() => setOrderModalTable(table)}
-                                                        onDragOver={(event) =>
-                                                            handleTableDragOver(event, assignmentKey)
-                                                        }
-                                                        onDragEnter={(event) =>
-                                                            handleTableDragOver(event, assignmentKey)
-                                                        }
-                                                        onDragLeave={() =>
-                                                            setDragOverTableKey((prev) =>
-                                                                prev === assignmentKey ? "" : prev
-                                                            )
-                                                        }
-                                                        onDrop={(event) =>
-                                                            handleTableDrop(event, assignmentKey, table)
-                                                        }
-                                                        title={`Table ${tableLabel} - ${
-                                                            table.isOccupied ? "Occupied" : "Free"
-                                                        }${
-                                                            assignedStaff
-                                                                ? ` - Managed by ${assignedStaffLabel}`
-                                                                : ""
-                                                        }`}
-                                                        className={`theme-table-box cursor-pointer relative w-full aspect-square flex flex-col justify-between rounded-xl p-2 sm:p-2.5 text-xs transition-all duration-200 state-${tableStateClassToken} ${
-                                                            table.isOccupied ? "is-occupied" : ""
-                                                        } ${
-                                                            showLongOccupancyAlert
-                                                                ? "ring-2 ring-red-500/70 border-red-500/70 bg-red-500/[0.04]"
-                                                                : ""
-                                                        } ${isDropTarget ? "is-drop-target" : ""} ${
-                                                            hasAnyPopoverOpen
-                                                                ? "z-[50] shadow-xl ring-2 ring-amber-500/50 !transform-none"
-                                                                : "hover:-translate-y-0.5 z-1"
-                                                        }`}
-                                                        style={{
-                                                            minHeight: `${Math.max(70, Math.round(110 * (tableZoom / 100)))}px`,
-                                                            fontSize: `${Math.max(9, Math.round(12 * (tableZoom / 100)))}px`,
-                                                        }}
-                                                    >
-                                                        <div className="flex h-full flex-col justify-between">
-                                                            {/* Card Header: Table Number / Name + Actions */}
-                                                            <div className="flex items-start justify-between gap-1">
-                                                                <div className="min-w-0 flex-1">
-                                                                    <div className="flex items-center gap-1.5 min-w-0">
-                                                                        {showLongOccupancyAlert && (
-                                                                            <span
-                                                                                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-red-500 animate-pulse shadow-xs shadow-red-500/60"
-                                                                                title="Long Occupancy Alert (> 90m)"
-                                                                            />
-                                                                        )}
-                                                                        <p
-                                                                            className="truncate font-extrabold leading-tight text-[color:var(--app-text)]"
-                                                                            title={`Table ${tableLabel}`}
-                                                                            style={{
-                                                                                fontSize: `${Math.max(
-                                                                                    11,
-                                                                                    tableLabel.length > 6
-                                                                                        ? Math.round(13 * (tableZoom / 100))
-                                                                                        : tableLabel.length > 4
-                                                                                        ? Math.round(16 * (tableZoom / 100))
-                                                                                        : Math.round(19 * (tableZoom / 100))
-                                                                                )}px`,
-                                                                            }}
-                                                                        >
-                                                                            {tableLabel}
-                                                                        </p>
-                                                                    </div>
-                                                                    {showLongOccupancyAlert && (
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={(event) => {
-                                                                                event.stopPropagation();
-                                                                                setOccupancyAlertError("");
-                                                                                setOccupancyAlertTarget({
-                                                                                    ...table,
-                                                                                    occupiedMinutes,
-                                                                                    occupiedFor,
-                                                                                });
-                                                                            }}
-                                                                            className="mt-1 inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wide text-red-500 hover:bg-red-500/25 transition cursor-pointer"
-                                                                            aria-label={`Long Occupancy Alert for Table ${tableLabel}`}
-                                                                        >
-                                                                            <span>LONG OCCUPANCY</span>
-                                                                            {occupiedFor && <span className="font-mono">• {occupiedFor}</span>}
-                                                                        </button>
-                                                                    )}
-                                                                </div>
-
-                                                                <div className="flex items-center gap-1 shrink-0">
-                                                                    {table.isOccupied && (
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={(event) => {
-                                                                                event.stopPropagation();
-                                                                                setPopoverPlacementFor(
-                                                                                    "orders",
-                                                                                    assignmentKey,
-                                                                                    event
-                                                                                );
-                                                                                setOpenOrdersTableKey((prev) =>
-                                                                                    prev === assignmentKey
-                                                                                        ? ""
-                                                                                        : assignmentKey
-                                                                                );
-                                                                                setOpenStaffTableKey("");
-                                                                                setOpenMoreTableKey("");
-                                                                                setReceiptActionError("");
-                                                                            }}
-                                                                            className="theme-table-meta-pill rounded-full px-1.5 py-0.5 text-[9px] sm:text-[10px] font-bold leading-none transition hover:opacity-90 shrink-0"
-                                                                            title={`Show orders for table ${tableLabel}`}
-                                                                        >
-                                                                            {table.activeOrderCount || 0} ord
-                                                                        </button>
-                                                                    )}
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={(event) => {
-                                                                            event.stopPropagation();
-                                                                            setPopoverPlacementFor(
-                                                                                "more",
-                                                                                assignmentKey,
-                                                                                event
-                                                                            );
-                                                                            setOpenMoreTableKey((prev) =>
-                                                                                prev === assignmentKey
-                                                                                    ? ""
-                                                                                    : assignmentKey
-                                                                            );
-                                                                            setOpenOrdersTableKey("");
-                                                                            setOpenStaffTableKey("");
-                                                                        }}
-                                                                        className="theme-table-icon-btn rounded-md p-1 transition hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
-                                                                        title={`Actions for Table ${tableLabel}`}
-                                                                        aria-label={`Table ${tableLabel} actions`}
-                                                                    >
-                                                                        <MoreHorizontal size={14} />
-                                                                    </button>
-                                                                </div>
-                                                            </div>
-
-                                                            {/* Card Center: Table Status Badge & Seats Indicator (ALWAYS VISIBLE!) */}
-                                                            <div className="my-auto flex flex-col gap-1 py-0.5">
-                                                                <div className="flex items-center gap-1 flex-wrap">
-                                                                    <span
-                                                                        className={`inline-flex items-center gap-1 rounded-full px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-bold ${tableCardBadge.className}`}
-                                                                    >
-                                                                        <span className="h-1.5 w-1.5 rounded-full bg-current shrink-0" />
-                                                                        <span>{tableCardBadge.label}</span>
-                                                                    </span>
-
-                                                                    <span
-                                                                        className="inline-flex items-center gap-0.5 text-[9px] sm:text-[10px] font-semibold theme-muted"
-                                                                        title={`${table.seats || 4} seats capacity`}
-                                                                    >
-                                                                        <Users size={10} className="shrink-0" />
-                                                                        <span>{table.seats || 4} seats</span>
-                                                                    </span>
-                                                                </div>
-
-                                                                {(table.activeReservation || table.upcomingReservation) && (
-                                                                    <p className="text-[9px] font-bold text-purple-600 dark:text-purple-300 truncate">
-                                                                        {(table.activeReservation || table.upcomingReservation).customerName}
-                                                                    </p>
-                                                                )}
-                                                            </div>
-
-                                                            {/* Card Footer: Assigned Server or Free State Indicator */}
-                                                            <div className="flex items-center justify-between gap-1 text-[9px] sm:text-[10px] pt-0.5">
-                                                                {assignedStaff ? (
-                                                                    <button
-                                                                        type="button"
-                                                                        draggable={true}
-                                                                        onDragStart={(event) =>
-                                                                            handleStaffDragStart(
-                                                                                event,
-                                                                                assignedStaff.id
+                                                                return (
+                                                                    <div
+                                                                        key={table.key}
+                                                                        data-table-card="true"
+                                                                        onClick={() => setOrderModalTable(table)}
+                                                                        onDragOver={(event) =>
+                                                                            handleTableDragOver(event, assignmentKey)
+                                                                        }
+                                                                        onDragEnter={(event) =>
+                                                                            handleTableDragOver(event, assignmentKey)
+                                                                        }
+                                                                        onDragLeave={() =>
+                                                                            setDragOverTableKey((prev) =>
+                                                                                prev === assignmentKey ? "" : prev
                                                                             )
                                                                         }
-                                                                        onClick={(event) => openStaffSelector(event)}
-                                                                        className="theme-table-staff-pill inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 transition hover:opacity-90 max-w-[100px] cursor-grab"
-                                                                        title={`Assigned: ${assignedStaffLabel}`}
-                                                                    >
-                                                                        <span className="theme-table-staff-symbol inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-[8px] font-semibold leading-none shrink-0">
-                                                                            {getStaffSymbol(assignedStaff, assignedStaffLabel)}
-                                                                        </span>
-                                                                        <span className="truncate">{getStaffName(assignedStaff)}</span>
-                                                                    </button>
-                                                                ) : (
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={(event) => openStaffSelector(event)}
-                                                                        className="theme-table-meta-pill rounded-full px-1.5 py-0.5 transition hover:opacity-90 text-[9px] theme-muted"
-                                                                        title={`Assign server for Table ${tableLabel}`}
-                                                                    >
-                                                                        + Server
-                                                                    </button>
-                                                                )}
-
-                                                                {table.isOccupied ? (
-                                                                    <span
-                                                                        className="theme-table-time-pill inline-flex items-center rounded-full px-1.5 py-0.5 text-[9px] font-semibold shrink-0"
-                                                                        title={`Occupied duration: ${occupiedFor || "just now"}`}
-                                                                    >
-                                                                        <Clock size={9} className="mr-0.5 shrink-0" />
-                                                                        {occupiedFor || "just now"}
-                                                                    </span>
-                                                                ) : null}
-                                                            </div>
-                                                        </div>
-
-                                                        {table.isOccupied && (
-                                                            <div className="absolute -bottom-2 left-1/2 z-10 -translate-x-1/2">
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={(event) => {
-                                                                        event.stopPropagation();
-                                                                        setPopoverPlacementFor(
-                                                                            "orders",
-                                                                            assignmentKey,
-                                                                            event
-                                                                        );
-                                                                        setOpenOrdersTableKey((prev) =>
-                                                                            prev === assignmentKey
-                                                                                ? ""
-                                                                                : assignmentKey
-                                                                        );
-                                                                        setOpenStaffTableKey("");
-                                                                        setOpenMoreTableKey("");
-                                                                        setReceiptActionError("");
-                                                                    }}
-                                                                    className="theme-table-icon-btn rounded-full p-1 shadow-md transition bg-[color:var(--app-surface)] border border-[color:var(--app-border)]/50"
-                                                                    title={`Show receipt for Table ${tableLabel}`}
-                                                                >
-                                                                    <Printer size={12} />
-                                                                </button>
-                                                            </div>
-                                                        )}
-
-                                                        {table.isOccupied && isOrdersOpen && (
-                                                            <div
-                                                                onClick={(event) => event.stopPropagation()}
-                                                                onMouseDown={(event) => event.stopPropagation()}
-                                                                className={`theme-table-popover absolute ${ordersPopoverXClass} ${ordersPopoverYClass} z-[100] w-72 sm:w-80 max-h-[min(380px,75vh)] overflow-y-auto rounded-xl p-2.5 text-[11px] shadow-2xl transition-all duration-150`}
-                                                            >
-                                                                <div className="mb-1 flex items-center justify-between gap-2">
-                                                                    <p className="font-semibold">
-                                                                        Table {tableLabel} receipt
-                                                                    </p>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={(event) => {
-                                                                            event.stopPropagation();
-                                                                            setOpenOrdersTableKey("");
-                                                                            setReceiptActionError("");
+                                                                        onDrop={(event) =>
+                                                                            handleTableDrop(event, assignmentKey, table)
+                                                                        }
+                                                                        title={`Table ${tableLabel} - ${table.isOccupied ? "Occupied" : "Free"
+                                                                            }${assignedStaff
+                                                                                ? ` - Managed by ${assignedStaffLabel}`
+                                                                                : ""
+                                                                            }`}
+                                                                        className={`theme-table-box cursor-pointer relative w-full aspect-square flex flex-col justify-between rounded-xl p-2 sm:p-2.5 text-xs transition-all duration-200 state-${tableStateClassToken} ${table.isOccupied ? "is-occupied" : ""
+                                                                            } ${showLongOccupancyAlert
+                                                                                ? "ring-2 ring-red-500/70 border-red-500/70 bg-red-500/[0.04]"
+                                                                                : ""
+                                                                            } ${isDropTarget ? "is-drop-target" : ""} ${hasAnyPopoverOpen
+                                                                                ? "z-[50] shadow-xl ring-2 ring-amber-500/50 !transform-none"
+                                                                                : "hover:-translate-y-0.5 z-1"
+                                                                            }`}
+                                                                        style={{
+                                                                            minHeight: `${Math.max(70, Math.round(110 * (tableZoom / 100)))}px`,
+                                                                            fontSize: `${Math.max(9, Math.round(12 * (tableZoom / 100)))}px`,
                                                                         }}
-                                                                        className="theme-table-icon-btn rounded-md p-1 transition"
-                                                                        title="Close receipt"
-                                                                        aria-label={`Close receipt for table ${tableLabel}`}
                                                                     >
-                                                                        <X size={12} />
-                                                                    </button>
-                                                                </div>
-                                                                {activeOrders.length === 0 ? (
-                                                                    <p className="theme-muted mt-1">
-                                                                        No active orders for this table.
-                                                                    </p>
-                                                                ) : (
-                                                                    <div className="mt-1.5 space-y-1.5">
-                                                                        {activeOrders.map((order) => {
-                                                                            const orderTotal =
-                                                                                getReceiptOrderTotal(order);
-                                                                            return (
-                                                                                <div
-                                                                                    key={`${table.key}-${order.id}`}
-                                                                                    className="theme-table-order-row rounded-md px-2 py-1.5"
-                                                                                >
-                                                                                    <div className="flex items-start justify-between gap-2">
-                                                                                        <div className="min-w-0">
-                                                                                            <p className="font-medium flex items-center gap-1.5 flex-wrap">
-                                                                                                <span>{order.orderNo ? order.orderNo : `#${order.id}`}</span>
-                                                                                                <span className="theme-muted text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10">
-                                                                                                    {order.status}
-                                                                                                </span>
-                                                                                                {order.createdAt ? (
-                                                                                                    <span className="theme-muted text-[10px]">
-                                                                                                        {new Date(order.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                                                                                                    </span>
-                                                                                                ) : null}
-                                                                                            </p>
-                                                                                            <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                                                                                                {(() => {
-                                                                                                    const pm = String(order.paymentMode || "").toUpperCase();
-                                                                                                    const isTableCash = pm === "CASH" || (!pm && Boolean(order.tableNo || table.tableNo));
-                                                                                                    const pmLabel = isTableCash ? "CASH ON TABLE" : pm;
-                                                                                                    return pmLabel ? (
-                                                                                                        <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-slate-500/15 text-[color:var(--app-text)] border border-[color:var(--app-border)]/40">
-                                                                                                            {pmLabel}
-                                                                                                        </span>
-                                                                                                    ) : null;
-                                                                                                })()}
-                                                                                                {String(order.paymentStatus || "").toUpperCase() === "PAID" || String(order.paymentStatus || "").toUpperCase() === "SUCCESS" ? (
-                                                                                                    <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/40">
-                                                                                                        PAID
-                                                                                                    </span>
-                                                                                                ) : String(order.paymentStatus || "").toUpperCase() === "FAILED" ? (
-                                                                                                    <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/40">
-                                                                                                        PAYMENT FAILED
-                                                                                                    </span>
-                                                                                                ) : String(order.paymentStatus || "").toUpperCase() === "CANCELLED" ? (
-                                                                                                    <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/40">
-                                                                                                        PAYMENT CANCELLED
-                                                                                                    </span>
-                                                                                                ) : (
-                                                                                                    <>
-                                                                                                        <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/40">
-                                                                                                            PAYMENT PENDING
-                                                                                                        </span>
-                                                                                                        <button
-                                                                                                            type="button"
-                                                                                                            onClick={() => handleConfirmOrderCash(order, tableLabel)}
-                                                                                                            className="rounded px-1.5 py-0.5 text-[9px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition"
-                                                                                                            title="Confirm cash collected for this order"
-                                                                                                        >
-                                                                                                            Confirm Cash
-                                                                                                        </button>
-                                                                                                    </>
-                                                                                                )}
-                                                                                            </div>
-                                                                                        </div>
-                                                                                        <p className="font-semibold shrink-0">
-                                                                                            {formatReceiptAmount(orderTotal)}
+                                                                        <div className="flex h-full flex-col justify-between">
+                                                                            {/* Card Header: Table Number / Name + Actions */}
+                                                                            <div className="flex items-start justify-between gap-1">
+                                                                                <div className="min-w-0 flex-1">
+                                                                                    <div className="flex items-center gap-1.5 min-w-0">
+                                                                                        {showLongOccupancyAlert && (
+                                                                                            <span
+                                                                                                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-red-500 animate-pulse shadow-xs shadow-red-500/60"
+                                                                                                title="Long Occupancy Alert (> 90m)"
+                                                                                            />
+                                                                                        )}
+                                                                                        <p
+                                                                                            className="truncate font-extrabold leading-tight text-[color:var(--app-text)]"
+                                                                                            title={`Table ${tableLabel}`}
+                                                                                            style={{
+                                                                                                fontSize: `${Math.max(
+                                                                                                    11,
+                                                                                                    tableLabel.length > 6
+                                                                                                        ? Math.round(13 * (tableZoom / 100))
+                                                                                                        : tableLabel.length > 4
+                                                                                                            ? Math.round(16 * (tableZoom / 100))
+                                                                                                            : Math.round(19 * (tableZoom / 100))
+                                                                                                )}px`,
+                                                                                            }}
+                                                                                        >
+                                                                                            {tableLabel}
                                                                                         </p>
                                                                                     </div>
-                                                                                    {Array.isArray(order.items) &&
-                                                                                    order.items.length > 0 ? (
-                                                                                        <div className="mt-1 space-y-0.5">
-                                                                                            {order.items.map((item) => {
-                                                                                                const lineTotal =
-                                                                                                    getReceiptItemLineTotal(
-                                                                                                        item
-                                                                                                    );
-                                                                                                return (
-                                                                                                    <div
-                                                                                                        key={`${order.id}-${item.id}`}
-                                                                                                        className="theme-muted flex items-center justify-between gap-2 text-[10px]"
-                                                                                                    >
-                                                                                                        <span className="truncate">
-                                                                                                            {Number(
-                                                                                                                item.qty || 0
-                                                                                                            )}{" "}
-                                                                                                            x{" "}
-                                                                                                            {item.itemName ||
-                                                                                                                "Item"}
-                                                                                                        </span>
-                                                                                                        <span>
-                                                                                                            {formatReceiptAmount(
-                                                                                                                lineTotal
-                                                                                                            )}
-                                                                                                        </span>
-                                                                                                    </div>
-                                                                                                );
-                                                                                            })}
-                                                                                        </div>
-                                                                                    ) : (
-                                                                                        <p className="theme-muted mt-1 text-[10px]">
-                                                                                            No items found.
-                                                                                        </p>
+                                                                                    {showLongOccupancyAlert && (
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={(event) => {
+                                                                                                event.stopPropagation();
+                                                                                                setOccupancyAlertError("");
+                                                                                                setOccupancyAlertTarget({
+                                                                                                    ...table,
+                                                                                                    occupiedMinutes,
+                                                                                                    occupiedFor,
+                                                                                                });
+                                                                                            }}
+                                                                                            className="mt-1 inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wide text-red-500 hover:bg-red-500/25 transition cursor-pointer"
+                                                                                            aria-label={`Long Occupancy Alert for Table ${tableLabel}`}
+                                                                                        >
+                                                                                            <span>LONG OCCUPANCY</span>
+                                                                                            {occupiedFor && <span className="font-mono">• {occupiedFor}</span>}
+                                                                                        </button>
                                                                                     )}
                                                                                 </div>
-                                                                            );
-                                                                        })}
-                                                                        <div className="theme-table-order-row rounded-md px-2 py-1.5">
-                                                                            <div className="flex items-center justify-between gap-2 text-[12px]">
-                                                                                <span className="font-semibold">
-                                                                                    Total Amount
-                                                                                </span>
-                                                                                <span className="font-semibold">
-                                                                                    {formatReceiptAmount(
-                                                                                        tableReceiptTotal
-                                                                                    )}
-                                                                                </span>
-                                                                            </div>
-                                                                        </div>
-                                                                    </div>
-                                                                )}
-                                                                {receiptActionError ? (
-                                                                    <p className="mt-2 rounded-md border border-red-300/40 bg-red-500/10 px-2 py-1 text-[10px] text-red-200">
-                                                                        {receiptActionError}
-                                                                    </p>
-                                                                ) : null}
-                                                                {activeOrders.length > 0 ? (
-                                                                    <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-[color:var(--app-border)]/40">
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() =>
-                                                                                handleReceiptPrint({
-                                                                                    tableLabel,
-                                                                                    activeOrders,
-                                                                                    tableReceiptTotal,
-                                                                                })
-                                                                            }
-                                                                            className="theme-soft-button rounded-md px-2 py-1 text-[10px] font-semibold"
-                                                                            title="Print customer receipt (does not clear table)"
-                                                                        >
-                                                                            Print
-                                                                        </button>
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() =>
-                                                                                handleSettleBill(
-                                                                                    table,
-                                                                                    assignmentKey,
-                                                                                    "CASH"
-                                                                                )
-                                                                            }
-                                                                            disabled={isCompletingThisTable}
-                                                                            className="rounded-md bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-[10px] font-bold shadow-sm transition disabled:cursor-not-allowed disabled:opacity-60"
-                                                                            title="Settle bill via Cash and release table"
-                                                                        >
-                                                                            {isCompletingThisTable ? "Settling..." : "Settle (Cash)"}
-                                                                        </button>
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() =>
-                                                                                handleSettleBill(
-                                                                                    table,
-                                                                                    assignmentKey,
-                                                                                    "UPI"
-                                                                                )
-                                                                            }
-                                                                            disabled={isCompletingThisTable}
-                                                                            className="rounded-md bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 text-[10px] font-bold shadow-sm transition disabled:cursor-not-allowed disabled:opacity-60"
-                                                                            title="Settle bill via UPI and release table"
-                                                                        >
-                                                                            UPI
-                                                                        </button>
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() =>
-                                                                                handleFreeTable(
-                                                                                    table,
-                                                                                    assignmentKey,
-                                                                                    { force: true }
-                                                                                )
-                                                                            }
-                                                                            disabled={isCompletingThisTable}
-                                                                            className="theme-button rounded-md px-2 py-1 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-60"
-                                                                            title="Force clear table"
-                                                                        >
-                                                                            Force Free
-                                                                        </button>
-                                                                    </div>
-                                                                ) : null}
-                                                            </div>
-                                                        )}
 
-                                                        {isStaffOpen && (
-                                                            <div
-                                                                onClick={(event) => event.stopPropagation()}
-                                                                onMouseDown={(event) => event.stopPropagation()}
-                                                                className={`theme-table-popover absolute ${staffPopoverXClass} ${staffPopoverYClass} z-[100] w-64 sm:w-72 max-h-[min(320px,75vh)] overflow-y-auto rounded-xl p-2.5 text-[11px] shadow-2xl transition-all duration-150`}
-                                                            >
-                                                                <p className="font-semibold">
-                                                                    Assign server for table {tableLabel}
-                                                                </p>
-                                                                {staffOverview.loading ? (
-                                                                    <p className="theme-muted mt-1">
-                                                                        Loading staff...
-                                                                    </p>
-                                                                ) : eligibleServers.length === 0 ? (
-                                                                    <p className="theme-muted mt-1">
-                                                                        No servers available
-                                                                    </p>
-                                                                ) : (
-                                                                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                                                        {eligibleServers.map(
-                                                                            (staffUser) => {
-                                                                                const staffId = String(
-                                                                                    staffUser.id || ""
-                                                                                );
-                                                                                const isSelected =
-                                                                                    assignedStaffId === staffId;
-                                                                                const isAssigningThisTable = Boolean(
-                                                                                    table?.id && (
-                                                                                        String(assigningTableId) === String(table.id) ||
-                                                                                        assigningTableIdsRef.current.has(String(table.id))
-                                                                                    )
-                                                                                );
-                                                                                return (
+                                                                                <div className="flex items-center gap-1 shrink-0">
+                                                                                    {table.isOccupied && (
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={(event) => {
+                                                                                                event.stopPropagation();
+                                                                                                setPopoverPlacementFor(
+                                                                                                    "orders",
+                                                                                                    assignmentKey,
+                                                                                                    event
+                                                                                                );
+                                                                                                setOpenOrdersTableKey((prev) =>
+                                                                                                    prev === assignmentKey
+                                                                                                        ? ""
+                                                                                                        : assignmentKey
+                                                                                                );
+                                                                                                setOpenStaffTableKey("");
+                                                                                                setOpenMoreTableKey("");
+                                                                                                setReceiptActionError("");
+                                                                                            }}
+                                                                                            className="theme-table-meta-pill rounded-full px-1.5 py-0.5 text-[9px] sm:text-[10px] font-bold leading-none transition hover:opacity-90 shrink-0"
+                                                                                            title={`Show orders for table ${tableLabel}`}
+                                                                                        >
+                                                                                            {table.activeOrderCount || 0} ord
+                                                                                        </button>
+                                                                                    )}
                                                                                     <button
-                                                                                        key={`${assignmentKey}-${staffId}`}
+                                                                                        type="button"
+                                                                                        onClick={(event) => {
+                                                                                            event.stopPropagation();
+                                                                                            setPopoverPlacementFor(
+                                                                                                "more",
+                                                                                                assignmentKey,
+                                                                                                event
+                                                                                            );
+                                                                                            setOpenMoreTableKey((prev) =>
+                                                                                                prev === assignmentKey
+                                                                                                    ? ""
+                                                                                                    : assignmentKey
+                                                                                            );
+                                                                                            setOpenOrdersTableKey("");
+                                                                                            setOpenStaffTableKey("");
+                                                                                        }}
+                                                                                        className="theme-table-icon-btn rounded-md p-1 transition hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
+                                                                                        title={`Actions for Table ${tableLabel}`}
+                                                                                        aria-label={`Table ${tableLabel} actions`}
+                                                                                    >
+                                                                                        <MoreHorizontal size={14} />
+                                                                                    </button>
+                                                                                </div>
+                                                                            </div>
+
+                                                                            {/* Card Center: Table Status Badge & Seats Indicator (ALWAYS VISIBLE!) */}
+                                                                            <div className="my-auto flex flex-col gap-1 py-0.5">
+                                                                                <div className="flex items-center gap-1 flex-wrap">
+                                                                                    <span
+                                                                                        className={`inline-flex items-center gap-1 rounded-full px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-bold ${tableCardBadge.className}`}
+                                                                                    >
+                                                                                        <span className="h-1.5 w-1.5 rounded-full bg-current shrink-0" />
+                                                                                        <span>{tableCardBadge.label}</span>
+                                                                                    </span>
+
+                                                                                    <span
+                                                                                        className="inline-flex items-center gap-0.5 text-[9px] sm:text-[10px] font-semibold theme-muted"
+                                                                                        title={`${table.seats || 4} seats capacity`}
+                                                                                    >
+                                                                                        <Users size={10} className="shrink-0" />
+                                                                                        <span>{table.seats || 4} seats</span>
+                                                                                    </span>
+                                                                                </div>
+
+                                                                                {(table.activeReservation || table.upcomingReservation) && (
+                                                                                    <p className="text-[9px] font-bold text-purple-600 dark:text-purple-300 truncate">
+                                                                                        {(table.activeReservation || table.upcomingReservation).customerName}
+                                                                                    </p>
+                                                                                )}
+                                                                            </div>
+
+                                                                            {/* Card Footer: Assigned Server or Free State Indicator */}
+                                                                            <div className="flex items-center justify-between gap-1 text-[9px] sm:text-[10px] pt-0.5">
+                                                                                {assignedStaff ? (
+                                                                                    <button
                                                                                         type="button"
                                                                                         draggable={true}
                                                                                         onDragStart={(event) =>
                                                                                             handleStaffDragStart(
                                                                                                 event,
-                                                                                                staffUser.id
+                                                                                                assignedStaff.id
                                                                                             )
                                                                                         }
-                                                                                        disabled={isAssigningThisTable}
+                                                                                        onClick={(event) => openStaffSelector(event)}
+                                                                                        className="theme-table-staff-pill inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 transition hover:opacity-90 max-w-[100px] cursor-grab"
+                                                                                        title={`Assigned: ${assignedStaffLabel}`}
+                                                                                    >
+                                                                                        <span className="theme-table-staff-symbol inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-[8px] font-semibold leading-none shrink-0">
+                                                                                            {getStaffSymbol(assignedStaff, assignedStaffLabel)}
+                                                                                        </span>
+                                                                                        <span className="truncate">{getStaffName(assignedStaff)}</span>
+                                                                                    </button>
+                                                                                ) : (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={(event) => openStaffSelector(event)}
+                                                                                        className="theme-table-meta-pill rounded-full px-1.5 py-0.5 transition hover:opacity-90 text-[9px] theme-muted"
+                                                                                        title={`Assign server for Table ${tableLabel}`}
+                                                                                    >
+                                                                                        + Server
+                                                                                    </button>
+                                                                                )}
+
+                                                                                {table.isOccupied ? (
+                                                                                    <span
+                                                                                        className="theme-table-time-pill inline-flex items-center rounded-full px-1.5 py-0.5 text-[9px] font-semibold shrink-0"
+                                                                                        title={`Occupied duration: ${occupiedFor || "just now"}`}
+                                                                                    >
+                                                                                        <Clock size={9} className="mr-0.5 shrink-0" />
+                                                                                        {occupiedFor || "just now"}
+                                                                                    </span>
+                                                                                ) : null}
+                                                                            </div>
+                                                                        </div>
+
+                                                                        {table.isOccupied && (
+                                                                            <div className="absolute -bottom-2 left-1/2 z-10 -translate-x-1/2">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={(event) => {
+                                                                                        event.stopPropagation();
+                                                                                        setPopoverPlacementFor(
+                                                                                            "orders",
+                                                                                            assignmentKey,
+                                                                                            event
+                                                                                        );
+                                                                                        setOpenOrdersTableKey((prev) =>
+                                                                                            prev === assignmentKey
+                                                                                                ? ""
+                                                                                                : assignmentKey
+                                                                                        );
+                                                                                        setOpenStaffTableKey("");
+                                                                                        setOpenMoreTableKey("");
+                                                                                        setReceiptActionError("");
+                                                                                    }}
+                                                                                    className="theme-table-icon-btn rounded-full p-1 shadow-md transition bg-[color:var(--app-surface)] border border-[color:var(--app-border)]/50"
+                                                                                    title={`Show receipt for Table ${tableLabel}`}
+                                                                                >
+                                                                                    <Printer size={12} />
+                                                                                </button>
+                                                                            </div>
+                                                                        )}
+
+                                                                        {table.isOccupied && isOrdersOpen && (
+                                                                            <div
+                                                                                onClick={(event) => event.stopPropagation()}
+                                                                                onMouseDown={(event) => event.stopPropagation()}
+                                                                                className={`theme-table-popover absolute ${ordersPopoverXClass} ${ordersPopoverYClass} z-[100] w-72 sm:w-80 max-h-[min(380px,75vh)] overflow-y-auto rounded-xl p-2.5 text-[11px] shadow-2xl transition-all duration-150`}
+                                                                            >
+                                                                                <div className="mb-1 flex items-center justify-between gap-2">
+                                                                                    <p className="font-semibold">
+                                                                                        Table {tableLabel} receipt
+                                                                                    </p>
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={(event) => {
+                                                                                            event.stopPropagation();
+                                                                                            setOpenOrdersTableKey("");
+                                                                                            setReceiptActionError("");
+                                                                                        }}
+                                                                                        className="theme-table-icon-btn rounded-md p-1 transition"
+                                                                                        title="Close receipt"
+                                                                                        aria-label={`Close receipt for table ${tableLabel}`}
+                                                                                    >
+                                                                                        <X size={12} />
+                                                                                    </button>
+                                                                                </div>
+                                                                                {activeOrders.length === 0 ? (
+                                                                                    <p className="theme-muted mt-1">
+                                                                                        No active orders for this table.
+                                                                                    </p>
+                                                                                ) : (
+                                                                                    <div className="mt-1.5 space-y-1.5">
+                                                                                        {activeOrders.map((order) => {
+                                                                                            const orderTotal =
+                                                                                                getReceiptOrderTotal(order);
+                                                                                            return (
+                                                                                                <div
+                                                                                                    key={`${table.key}-${order.id}`}
+                                                                                                    className="theme-table-order-row rounded-md px-2 py-1.5"
+                                                                                                >
+                                                                                                    <div className="flex items-start justify-between gap-2">
+                                                                                                        <div className="min-w-0">
+                                                                                                            <p className="font-medium flex items-center gap-1.5 flex-wrap">
+                                                                                                                <span>{order.orderNo ? order.orderNo : `#${order.id}`}</span>
+                                                                                                                <span className="theme-muted text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10">
+                                                                                                                    {order.status}
+                                                                                                                </span>
+                                                                                                                {order.createdAt ? (
+                                                                                                                    <span className="theme-muted text-[10px]">
+                                                                                                                        {new Date(order.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                                                                                                    </span>
+                                                                                                                ) : null}
+                                                                                                            </p>
+                                                                                                            <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                                                                                                                {(() => {
+                                                                                                                    const pm = String(order.paymentMode || "").toUpperCase();
+                                                                                                                    const isTableCash = pm === "CASH" || (!pm && Boolean(order.tableNo || table.tableNo));
+                                                                                                                    const pmLabel = isTableCash ? "CASH ON TABLE" : pm;
+                                                                                                                    return pmLabel ? (
+                                                                                                                        <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-slate-500/15 text-[color:var(--app-text)] border border-[color:var(--app-border)]/40">
+                                                                                                                            {pmLabel}
+                                                                                                                        </span>
+                                                                                                                    ) : null;
+                                                                                                                })()}
+                                                                                                                {String(order.paymentStatus || "").toUpperCase() === "PAID" || String(order.paymentStatus || "").toUpperCase() === "SUCCESS" ? (
+                                                                                                                    <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/40">
+                                                                                                                        PAID
+                                                                                                                    </span>
+                                                                                                                ) : String(order.paymentStatus || "").toUpperCase() === "FAILED" ? (
+                                                                                                                    <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/40">
+                                                                                                                        PAYMENT FAILED
+                                                                                                                    </span>
+                                                                                                                ) : String(order.paymentStatus || "").toUpperCase() === "CANCELLED" ? (
+                                                                                                                    <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/40">
+                                                                                                                        PAYMENT CANCELLED
+                                                                                                                    </span>
+                                                                                                                ) : (
+                                                                                                                    <>
+                                                                                                                        <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/40">
+                                                                                                                            PAYMENT PENDING
+                                                                                                                        </span>
+                                                                                                                        <button
+                                                                                                                            type="button"
+                                                                                                                            onClick={() => handleConfirmOrderCash(order, tableLabel)}
+                                                                                                                            className="rounded px-1.5 py-0.5 text-[9px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition"
+                                                                                                                            title="Confirm cash collected for this order"
+                                                                                                                        >
+                                                                                                                            Confirm Cash
+                                                                                                                        </button>
+                                                                                                                    </>
+                                                                                                                )}
+                                                                                                            </div>
+                                                                                                        </div>
+                                                                                                        <div className="flex items-center gap-1.5 shrink-0">
+                                                                                                            <p className="font-semibold">
+                                                                                                                {formatReceiptAmount(orderTotal)}
+                                                                                                            </p>
+                                                                                                            {isOrderCancellable(order) && (
+                                                                                                                <button
+                                                                                                                    type="button"
+                                                                                                                    data-testid={`table-receipt-cancel-order-${order.id}`}
+                                                                                                                    onClick={() => openCancelOrderModal(order)}
+                                                                                                                    className="rounded px-1.5 py-0.5 text-[9px] font-bold bg-rose-500/15 hover:bg-rose-600 text-rose-500 hover:text-white border border-rose-500/30 transition cursor-pointer"
+                                                                                                                    title={`Cancel ${order.orderNo || `#${order.id}`}`}
+                                                                                                                >
+                                                                                                                    Cancel
+                                                                                                                </button>
+                                                                                                            )}
+                                                                                                        </div>
+                                                                                                    </div>
+                                                                                                    {Array.isArray(order.items) &&
+                                                                                                        order.items.length > 0 ? (
+                                                                                                        <div className="mt-1 space-y-0.5">
+                                                                                                            {order.items.map((item) => {
+                                                                                                                const lineTotal =
+                                                                                                                    getReceiptItemLineTotal(
+                                                                                                                        item
+                                                                                                                    );
+                                                                                                                return (
+                                                                                                                    <div
+                                                                                                                        key={`${order.id}-${item.id}`}
+                                                                                                                        className="theme-muted flex items-center justify-between gap-2 text-[10px]"
+                                                                                                                    >
+                                                                                                                        <span className="truncate">
+                                                                                                                            {Number(
+                                                                                                                                item.qty || 0
+                                                                                                                            )}{" "}
+                                                                                                                            x{" "}
+                                                                                                                            {item.itemName ||
+                                                                                                                                "Item"}
+                                                                                                                        </span>
+                                                                                                                        <span>
+                                                                                                                            {formatReceiptAmount(
+                                                                                                                                lineTotal
+                                                                                                                            )}
+                                                                                                                        </span>
+                                                                                                                    </div>
+                                                                                                                );
+                                                                                                            })}
+                                                                                                        </div>
+                                                                                                    ) : (
+                                                                                                        <p className="theme-muted mt-1 text-[10px]">
+                                                                                                            No items found.
+                                                                                                        </p>
+                                                                                                    )}
+                                                                                                </div>
+                                                                                            );
+                                                                                        })}
+                                                                                        <div className="theme-table-order-row rounded-md px-2 py-1.5">
+                                                                                            <div className="flex items-center justify-between gap-2 text-[12px]">
+                                                                                                <span className="font-semibold">
+                                                                                                    Total Amount
+                                                                                                </span>
+                                                                                                <span className="font-semibold">
+                                                                                                    {formatReceiptAmount(
+                                                                                                        tableReceiptTotal
+                                                                                                    )}
+                                                                                                </span>
+                                                                                            </div>
+                                                                                        </div>
+                                                                                    </div>
+                                                                                )}
+                                                                                {receiptActionError ? (
+                                                                                    <p className="mt-2 rounded-md border border-red-300/40 bg-red-500/10 px-2 py-1 text-[10px] text-red-200">
+                                                                                        {receiptActionError}
+                                                                                    </p>
+                                                                                ) : null}
+                                                                                {activeOrders.length > 0 ? (
+                                                                                    <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-[color:var(--app-border)]/40">
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={() =>
+                                                                                                handleReceiptPrint({
+                                                                                                    tableLabel,
+                                                                                                    activeOrders,
+                                                                                                    tableReceiptTotal,
+                                                                                                })
+                                                                                            }
+                                                                                            className="theme-soft-button rounded-md px-2 py-1 text-[10px] font-semibold"
+                                                                                            title="Print customer receipt (does not clear table)"
+                                                                                        >
+                                                                                            Print
+                                                                                        </button>
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={() =>
+                                                                                                handleSettleBill(
+                                                                                                    table,
+                                                                                                    assignmentKey,
+                                                                                                    "CASH"
+                                                                                                )
+                                                                                            }
+                                                                                            disabled={isCompletingThisTable}
+                                                                                            className="rounded-md bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-[10px] font-bold shadow-sm transition disabled:cursor-not-allowed disabled:opacity-60"
+                                                                                            title="Settle bill via Cash and release table"
+                                                                                        >
+                                                                                            {isCompletingThisTable ? "Settling..." : "Settle (Cash)"}
+                                                                                        </button>
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={() =>
+                                                                                                handleSettleBill(
+                                                                                                    table,
+                                                                                                    assignmentKey,
+                                                                                                    "UPI"
+                                                                                                )
+                                                                                            }
+                                                                                            disabled={isCompletingThisTable}
+                                                                                            className="rounded-md bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 text-[10px] font-bold shadow-sm transition disabled:cursor-not-allowed disabled:opacity-60"
+                                                                                            title="Settle bill via UPI and release table"
+                                                                                        >
+                                                                                            UPI
+                                                                                        </button>
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={() =>
+                                                                                                handleFreeTable(
+                                                                                                    table,
+                                                                                                    assignmentKey,
+                                                                                                    { force: true }
+                                                                                                )
+                                                                                            }
+                                                                                            disabled={isCompletingThisTable}
+                                                                                            className="theme-button rounded-md px-2 py-1 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+                                                                                            title="Force clear table"
+                                                                                        >
+                                                                                            Force Free
+                                                                                        </button>
+                                                                                    </div>
+                                                                                ) : null}
+                                                                            </div>
+                                                                        )}
+
+                                                                        {isStaffOpen && (
+                                                                            <div
+                                                                                onClick={(event) => event.stopPropagation()}
+                                                                                onMouseDown={(event) => event.stopPropagation()}
+                                                                                className={`theme-table-popover absolute ${staffPopoverXClass} ${staffPopoverYClass} z-[100] w-64 sm:w-72 max-h-[min(320px,75vh)] overflow-y-auto rounded-xl p-2.5 text-[11px] shadow-2xl transition-all duration-150`}
+                                                                            >
+                                                                                <p className="font-semibold">
+                                                                                    Assign server for table {tableLabel}
+                                                                                </p>
+                                                                                {staffOverview.loading ? (
+                                                                                    <p className="theme-muted mt-1">
+                                                                                        Loading staff...
+                                                                                    </p>
+                                                                                ) : eligibleServers.length === 0 ? (
+                                                                                    <p className="theme-muted mt-1">
+                                                                                        No servers available
+                                                                                    </p>
+                                                                                ) : (
+                                                                                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                                                                        {eligibleServers.map(
+                                                                                            (staffUser) => {
+                                                                                                const staffId = String(
+                                                                                                    staffUser.id || ""
+                                                                                                );
+                                                                                                const isSelected =
+                                                                                                    assignedStaffId === staffId;
+                                                                                                const isAssigningThisTable = Boolean(
+                                                                                                    table?.id && (
+                                                                                                        String(assigningTableId) === String(table.id) ||
+                                                                                                        assigningTableIdsRef.current.has(String(table.id))
+                                                                                                    )
+                                                                                                );
+                                                                                                return (
+                                                                                                    <button
+                                                                                                        key={`${assignmentKey}-${staffId}`}
+                                                                                                        type="button"
+                                                                                                        draggable={true}
+                                                                                                        onDragStart={(event) =>
+                                                                                                            handleStaffDragStart(
+                                                                                                                event,
+                                                                                                                staffUser.id
+                                                                                                            )
+                                                                                                        }
+                                                                                                        disabled={isAssigningThisTable}
+                                                                                                        onClick={() => {
+                                                                                                            if (isAssigningThisTable) return;
+                                                                                                            assignStaffToTable(
+                                                                                                                assignmentKey,
+                                                                                                                staffId,
+                                                                                                                table
+                                                                                                            );
+                                                                                                            setOpenStaffTableKey("");
+                                                                                                        }}
+                                                                                                        className={`theme-table-staff-option rounded-lg px-2 py-1 text-[10px] font-semibold transition ${isSelected
+                                                                                                            ? "is-selected"
+                                                                                                            : ""
+                                                                                                            } ${isAssigningThisTable
+                                                                                                                ? "opacity-50 cursor-not-allowed"
+                                                                                                                : "cursor-grab"
+                                                                                                            }`}
+                                                                                                    >
+                                                                                                        {getStaffName(
+                                                                                                            staffUser
+                                                                                                        )}
+                                                                                                    </button>
+                                                                                                );
+                                                                                            }
+                                                                                        )}
+                                                                                    </div>
+                                                                                )}
+                                                                                {assignedStaff && (
+                                                                                    <button
+                                                                                        type="button"
                                                                                         onClick={() => {
-                                                                                            if (isAssigningThisTable) return;
-                                                                                            assignStaffToTable(
+                                                                                            clearTableAssignment(
                                                                                                 assignmentKey,
-                                                                                                staffId,
                                                                                                 table
                                                                                             );
                                                                                             setOpenStaffTableKey("");
                                                                                         }}
-                                                                                        className={`theme-table-staff-option rounded-lg px-2 py-1 text-[10px] font-semibold transition ${
-                                                                                            isSelected
-                                                                                                ? "is-selected"
-                                                                                                : ""
-                                                                                        } ${
-                                                                                            isAssigningThisTable
-                                                                                                ? "opacity-50 cursor-not-allowed"
-                                                                                                : "cursor-grab"
-                                                                                        }`}
+                                                                                        className="theme-table-remove-btn mt-2 rounded-md px-2 py-1 text-[10px] font-semibold transition"
                                                                                     >
-                                                                                        {getStaffName(
-                                                                                            staffUser
-                                                                                        )}
+                                                                                        Remove assigned server
                                                                                     </button>
-                                                                                );
-                                                                            }
+                                                                                )}
+                                                                            </div>
+                                                                        )}
+
+                                                                        {isMoreOpen && (
+                                                                            <div
+                                                                                onClick={(event) => event.stopPropagation()}
+                                                                                onMouseDown={(event) => event.stopPropagation()}
+                                                                                className={`theme-table-popover absolute ${morePopoverXClass} ${morePopoverYClass} z-[100] w-52 max-h-[min(340px,75vh)] overflow-y-auto rounded-xl p-1.5 text-[11px] shadow-2xl transition-all duration-150`}
+                                                                                style={{ maxWidth: "calc(100vw - 32px)" }}
+                                                                            >
+                                                                                {/* Header Info */}
+                                                                                <div className="flex items-center justify-between px-2 py-1 mb-1 border-b border-[color:var(--app-border)]/40 text-[10px] theme-muted font-bold uppercase">
+                                                                                    <span>Table {tableLabel}</span>
+                                                                                    <span>{table.seats || 4} Seats</span>
+                                                                                </div>
+
+                                                                                {/* 0. Order Food */}
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={(event) => {
+                                                                                        event.stopPropagation();
+                                                                                        setOpenMoreTableKey("");
+                                                                                        setOrderModalTable(table);
+                                                                                    }}
+                                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition bg-orange-500/15 text-orange-500 hover:bg-orange-500/25 text-left cursor-pointer mb-0.5"
+                                                                                >
+                                                                                    <UtensilsCrossed size={13} className="shrink-0" />
+                                                                                    <span>Order Food</span>
+                                                                                </button>
+
+                                                                                {/* 0b. Assign Server */}
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={(event) => {
+                                                                                        event.stopPropagation();
+                                                                                        setOpenMoreTableKey("");
+                                                                                        setAssignServerModalTable(table);
+                                                                                    }}
+                                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+                                                                                >
+                                                                                    <UserPlus size={13} className="text-emerald-500 shrink-0" />
+                                                                                    <span>{assignedStaff ? "Change Server" : "Assign Server"}</span>
+                                                                                </button>
+
+                                                                                {/* 1. Edit Table */}
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={(event) => {
+                                                                                        event.stopPropagation();
+                                                                                        setOpenMoreTableKey("");
+                                                                                        setEditingTableModal({
+                                                                                            id: table.id,
+                                                                                            tableNo: table.tableNo,
+                                                                                            seats: table.seats || 4,
+                                                                                            groupName: getTableGroup(table) || "",
+                                                                                            isActive: table.isActive !== false,
+                                                                                        });
+                                                                                    }}
+                                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+                                                                                >
+                                                                                    <Edit2 size={13} className="text-amber-500 shrink-0" />
+                                                                                    <span>Edit Table</span>
+                                                                                </button>
+
+                                                                                {/* 2. Copy QR Link */}
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={(event) => {
+                                                                                        event.stopPropagation();
+                                                                                        setOpenMoreTableKey("");
+                                                                                        copyQrLink(table);
+                                                                                    }}
+                                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+                                                                                >
+                                                                                    <Link2 size={13} className="text-blue-500 shrink-0" />
+                                                                                    <span>Copy QR Link</span>
+                                                                                </button>
+
+                                                                                {/* 3. Move Table */}
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={(event) => {
+                                                                                        event.stopPropagation();
+                                                                                        setOpenMoreTableKey("");
+                                                                                        setMoveTableModal(table);
+                                                                                        setTargetMoveTableId("");
+                                                                                    }}
+                                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+                                                                                >
+                                                                                    <Move size={13} className="text-purple-500 shrink-0" />
+                                                                                    <span>Move Table</span>
+                                                                                </button>
+
+                                                                                {/* Reservation Info if present */}
+                                                                                {(table.activeReservation || table.upcomingReservation) && (
+                                                                                    <div className="my-1 rounded-md bg-purple-500/10 border border-purple-500/20 px-2 py-1.5 text-purple-700 dark:text-purple-300">
+                                                                                        <p className="text-[10px] font-bold uppercase tracking-[0.08em] opacity-75">
+                                                                                            Reservation Info
+                                                                                        </p>
+                                                                                        <p className="font-semibold truncate">
+                                                                                            {(table.activeReservation || table.upcomingReservation).customerName || "Guest"}
+                                                                                        </p>
+                                                                                        {(table.activeReservation || table.upcomingReservation).startTime && (
+                                                                                            <p className="text-[10px]">
+                                                                                                {(table.activeReservation || table.upcomingReservation).startTime} – {(table.activeReservation || table.upcomingReservation).endTime}
+                                                                                            </p>
+                                                                                        )}
+                                                                                    </div>
+                                                                                )}
+
+                                                                                <div className="my-1 border-t border-[color:var(--app-border)]/40" />
+
+                                                                                {/* Settle Bill if Occupied */}
+                                                                                {table.isOccupied && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={(event) => {
+                                                                                            event.stopPropagation();
+                                                                                            setOpenMoreTableKey("");
+                                                                                            handleSettleBill(table, assignmentKey, "CASH");
+                                                                                        }}
+                                                                                        disabled={isCompletingThisTable}
+                                                                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 text-left cursor-pointer mb-1 disabled:opacity-60"
+                                                                                    >
+                                                                                        <CreditCard size={13} className="shrink-0" />
+                                                                                        <span>
+                                                                                            {isCompletingThisTable
+                                                                                                ? "Settling..."
+                                                                                                : "Settle Bill & Free"}
+                                                                                        </span>
+                                                                                    </button>
+                                                                                )}
+
+                                                                                {/* 4. Free Table */}
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={(event) => {
+                                                                                        event.stopPropagation();
+                                                                                        setOpenMoreTableKey("");
+                                                                                        handleFreeTable(table, assignmentKey);
+                                                                                    }}
+                                                                                    disabled={isCompletingThisTable || (!table.isOccupied && (!table.activeOrders || table.activeOrders.length === 0) && !table.activeSession && !assignedStaff)}
+                                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 text-left cursor-pointer disabled:opacity-60"
+                                                                                >
+                                                                                    <Unlock size={13} className="shrink-0" />
+                                                                                    <span>
+                                                                                        {isCompletingThisTable
+                                                                                            ? "Freeing..."
+                                                                                            : table.isOccupied || (table.activeOrders && table.activeOrders.length > 0) || table.activeSession || assignedStaff
+                                                                                                ? "Free Table"
+                                                                                                : "Table Available"}
+                                                                                    </span>
+                                                                                </button>
+
+                                                                                {/* 5. Delete Table */}
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={(event) => {
+                                                                                        event.stopPropagation();
+                                                                                        setOpenMoreTableKey("");
+                                                                                        handleDeleteTable(table);
+                                                                                    }}
+                                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition border border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 text-left cursor-pointer mt-1"
+                                                                                >
+                                                                                    <Trash2 size={13} className="shrink-0" />
+                                                                                    <span>Delete Table</span>
+                                                                                </button>
+                                                                            </div>
                                                                         )}
                                                                     </div>
-                                                                )}
-                                                                {assignedStaff && (
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => {
-                                                                            clearTableAssignment(
-                                                                                assignmentKey,
-                                                                                table
-                                                                            );
-                                                                            setOpenStaffTableKey("");
-                                                                        }}
-                                                                        className="theme-table-remove-btn mt-2 rounded-md px-2 py-1 text-[10px] font-semibold transition"
-                                                                    >
-                                                                        Remove assigned server
-                                                                    </button>
-                                                                )}
-                                                            </div>
-                                                        )}
-
-                                                        {isMoreOpen && (
-                                                            <div
-                                                                onClick={(event) => event.stopPropagation()}
-                                                                onMouseDown={(event) => event.stopPropagation()}
-                                                                className={`theme-table-popover absolute ${morePopoverXClass} ${morePopoverYClass} z-[100] w-52 max-h-[min(340px,75vh)] overflow-y-auto rounded-xl p-1.5 text-[11px] shadow-2xl transition-all duration-150`}
-                                                                style={{ maxWidth: "calc(100vw - 32px)" }}
-                                                            >
-                                                                {/* Header Info */}
-                                                                <div className="flex items-center justify-between px-2 py-1 mb-1 border-b border-[color:var(--app-border)]/40 text-[10px] theme-muted font-bold uppercase">
-                                                                    <span>Table {tableLabel}</span>
-                                                                    <span>{table.seats || 4} Seats</span>
-                                                                </div>
-
-                                                                {/* 0. Order Food */}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={(event) => {
-                                                                        event.stopPropagation();
-                                                                        setOpenMoreTableKey("");
-                                                                        setOrderModalTable(table);
-                                                                    }}
-                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition bg-orange-500/15 text-orange-500 hover:bg-orange-500/25 text-left cursor-pointer mb-0.5"
-                                                                >
-                                                                    <UtensilsCrossed size={13} className="shrink-0" />
-                                                                    <span>Order Food</span>
-                                                                </button>
-
-                                                                {/* 0b. Assign Server */}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={(event) => {
-                                                                        event.stopPropagation();
-                                                                        setOpenMoreTableKey("");
-                                                                        setAssignServerModalTable(table);
-                                                                    }}
-                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
-                                                                >
-                                                                    <UserPlus size={13} className="text-emerald-500 shrink-0" />
-                                                                    <span>{assignedStaff ? "Change Server" : "Assign Server"}</span>
-                                                                </button>
-
-                                                                {/* 1. Edit Table */}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={(event) => {
-                                                                        event.stopPropagation();
-                                                                        setOpenMoreTableKey("");
-                                                                        setEditingTableModal({
-                                                                            id: table.id,
-                                                                            tableNo: table.tableNo,
-                                                                            seats: table.seats || 4,
-                                                                            groupName: getTableGroup(table) || "",
-                                                                            isActive: table.isActive !== false,
-                                                                        });
-                                                                    }}
-                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
-                                                                >
-                                                                    <Edit2 size={13} className="text-amber-500 shrink-0" />
-                                                                    <span>Edit Table</span>
-                                                                </button>
-
-                                                                {/* 2. Copy QR Link */}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={(event) => {
-                                                                        event.stopPropagation();
-                                                                        setOpenMoreTableKey("");
-                                                                        copyQrLink(table);
-                                                                    }}
-                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
-                                                                >
-                                                                    <Link2 size={13} className="text-blue-500 shrink-0" />
-                                                                    <span>Copy QR Link</span>
-                                                                </button>
-
-                                                                {/* 3. Move Table */}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={(event) => {
-                                                                        event.stopPropagation();
-                                                                        setOpenMoreTableKey("");
-                                                                        setMoveTableModal(table);
-                                                                        setTargetMoveTableId("");
-                                                                    }}
-                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
-                                                                >
-                                                                    <Move size={13} className="text-purple-500 shrink-0" />
-                                                                    <span>Move Table</span>
-                                                                </button>
-
-                                                                {/* Reservation Info if present */}
-                                                                {(table.activeReservation || table.upcomingReservation) && (
-                                                                    <div className="my-1 rounded-md bg-purple-500/10 border border-purple-500/20 px-2 py-1.5 text-purple-700 dark:text-purple-300">
-                                                                        <p className="text-[10px] font-bold uppercase tracking-[0.08em] opacity-75">
-                                                                            Reservation Info
-                                                                        </p>
-                                                                        <p className="font-semibold truncate">
-                                                                            {(table.activeReservation || table.upcomingReservation).customerName || "Guest"}
-                                                                        </p>
-                                                                        {(table.activeReservation || table.upcomingReservation).startTime && (
-                                                                            <p className="text-[10px]">
-                                                                                {(table.activeReservation || table.upcomingReservation).startTime} – {(table.activeReservation || table.upcomingReservation).endTime}
-                                                                            </p>
-                                                                        )}
-                                                                    </div>
-                                                                )}
-
-                                                                <div className="my-1 border-t border-[color:var(--app-border)]/40" />
-
-                                                                {/* Settle Bill if Occupied */}
-                                                                {table.isOccupied && (
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={(event) => {
-                                                                            event.stopPropagation();
-                                                                            setOpenMoreTableKey("");
-                                                                            handleSettleBill(table, assignmentKey, "CASH");
-                                                                        }}
-                                                                        disabled={isCompletingThisTable}
-                                                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 text-left cursor-pointer mb-1 disabled:opacity-60"
-                                                                    >
-                                                                        <CreditCard size={13} className="shrink-0" />
-                                                                        <span>
-                                                                            {isCompletingThisTable
-                                                                                ? "Settling..."
-                                                                                : "Settle Bill & Free"}
-                                                                        </span>
-                                                                    </button>
-                                                                )}
-
-                                                                {/* 4. Free Table */}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={(event) => {
-                                                                        event.stopPropagation();
-                                                                        setOpenMoreTableKey("");
-                                                                        handleFreeTable(table, assignmentKey);
-                                                                    }}
-                                                                    disabled={isCompletingThisTable || (!table.isOccupied && (!table.activeOrders || table.activeOrders.length === 0) && !table.activeSession && !assignedStaff)}
-                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 text-left cursor-pointer disabled:opacity-60"
-                                                                >
-                                                                    <Unlock size={13} className="shrink-0" />
-                                                                    <span>
-                                                                        {isCompletingThisTable
-                                                                            ? "Freeing..."
-                                                                            : table.isOccupied || (table.activeOrders && table.activeOrders.length > 0) || table.activeSession || assignedStaff
-                                                                            ? "Free Table"
-                                                                            : "Table Available"}
-                                                                    </span>
-                                                                </button>
-
-                                                                {/* 5. Delete Table */}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={(event) => {
-                                                                        event.stopPropagation();
-                                                                        setOpenMoreTableKey("");
-                                                                        handleDeleteTable(table);
-                                                                    }}
-                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition border border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 text-left cursor-pointer mt-1"
-                                                                >
-                                                                    <Trash2 size={13} className="shrink-0" />
-                                                                    <span>Delete Table</span>
-                                                                </button>
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                );
-                                            })}
+                                                                );
+                                                            })}
                                                         </div>
                                                     </section>
                                                 );
@@ -3710,21 +3799,20 @@ export default function OwnerLayout() {
                                                     groupStatus === "READY"
                                                         ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
                                                         : groupStatus === "PARTIALLY_DELIVERED"
-                                                        ? "border-orange-500/30 bg-orange-500/10 text-orange-500"
-                                                        : groupStatus === "PREPARING"
-                                                        ? "border-amber-500/30 bg-amber-500/10 text-amber-500"
-                                                        : groupStatus === "DELIVERED" || groupStatus === "SERVED"
-                                                        ? "border-purple-500/30 bg-purple-500/10 text-purple-500"
-                                                        : "border-cyan-500/30 bg-cyan-500/10 text-cyan-500";
+                                                            ? "border-orange-500/30 bg-orange-500/10 text-orange-500"
+                                                            : groupStatus === "PREPARING"
+                                                                ? "border-amber-500/30 bg-amber-500/10 text-amber-500"
+                                                                : groupStatus === "DELIVERED" || groupStatus === "SERVED"
+                                                                    ? "border-purple-500/30 bg-purple-500/10 text-purple-500"
+                                                                    : "border-cyan-500/30 bg-cyan-500/10 text-cyan-500";
                                                 return (
                                                     <div
                                                         key={group.groupKey}
                                                         data-testid={`live-order-group-${group.tableNo || group.groupKey}`}
-                                                        className={`rounded-xl border transition ${
-                                                            isExpanded
-                                                                ? "border-orange-500/40 bg-orange-500/[0.03]"
-                                                                : "border-[color:var(--app-border)]/40 hover:border-orange-500/40"
-                                                        }`}
+                                                        className={`rounded-xl border transition ${isExpanded
+                                                            ? "border-orange-500/40 bg-orange-500/[0.03]"
+                                                            : "border-[color:var(--app-border)]/40 hover:border-orange-500/40"
+                                                            }`}
                                                     >
                                                         <button
                                                             type="button"
@@ -3769,22 +3857,24 @@ export default function OwnerLayout() {
                                                                         status === "READY"
                                                                             ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
                                                                             : status === "PARTIALLY_DELIVERED"
-                                                                            ? "border-orange-500/30 bg-orange-500/10 text-orange-500"
-                                                                            : status === "PREPARING"
-                                                                            ? "border-amber-500/30 bg-amber-500/10 text-amber-500"
-                                                                            : status === "DELIVERED" || status === "SERVED"
-                                                                            ? "border-purple-500/30 bg-purple-500/10 text-purple-500"
-                                                                            : "border-cyan-500/30 bg-cyan-500/10 text-cyan-500";
+                                                                                ? "border-orange-500/30 bg-orange-500/10 text-orange-500"
+                                                                                : status === "PREPARING"
+                                                                                    ? "border-amber-500/30 bg-amber-500/10 text-amber-500"
+                                                                                    : status === "DELIVERED" || status === "SERVED"
+                                                                                        ? "border-purple-500/30 bg-purple-500/10 text-purple-500"
+                                                                                        : "border-cyan-500/30 bg-cyan-500/10 text-cyan-500";
                                                                     return (
-                                                                        <button
+                                                                        <div
                                                                             key={`${order.tableKey}-${order.id}`}
-                                                                            type="button"
                                                                             data-testid={`live-order-item-${order.id}`}
-                                                                            onClick={() => setSelectedLiveOrder(order)}
-                                                                            className="w-full py-2 text-left hover:bg-black/5 dark:hover:bg-white/5 rounded-lg px-1.5 transition cursor-pointer"
+                                                                            className="py-2 rounded-lg px-1.5 hover:bg-black/5 dark:hover:bg-white/5 transition"
                                                                         >
                                                                             <div className="flex items-start justify-between gap-2">
-                                                                                <div className="min-w-0">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => setSelectedLiveOrder(order)}
+                                                                                    className="min-w-0 flex-1 text-left cursor-pointer"
+                                                                                >
                                                                                     <p className="truncate text-[11px] font-bold">
                                                                                         {order.orderNo ? order.orderNo : `#${order.id}`}
                                                                                     </p>
@@ -3793,16 +3883,15 @@ export default function OwnerLayout() {
                                                                                             {orderTimeLabel} · {orderItemQty} {orderItemQty === 1 ? "item" : "items"}
                                                                                         </p>
                                                                                     ) : null}
-                                                                                </div>
+                                                                                </button>
                                                                                 <div className="flex flex-col items-end gap-1 shrink-0">
                                                                                     <span className={`inline-flex rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase ${statusTone}`}>
                                                                                         {status}
                                                                                     </span>
-                                                                                    <span className={`inline-flex rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase ${
-                                                                                        payStatus === "PAID" || payStatus === "SUCCESS"
-                                                                                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
-                                                                                            : "border-slate-400/30 bg-slate-500/10 theme-muted"
-                                                                                    }`}>
+                                                                                    <span className={`inline-flex rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase ${payStatus === "PAID" || payStatus === "SUCCESS"
+                                                                                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
+                                                                                        : "border-slate-400/30 bg-slate-500/10 theme-muted"
+                                                                                        }`}>
                                                                                         {payStatus}
                                                                                     </span>
                                                                                 </div>
@@ -3818,13 +3907,31 @@ export default function OwnerLayout() {
                                                                                     ))}
                                                                                 </div>
                                                                             )}
-                                                                            <div className="mt-1 flex items-center justify-between text-[11px]">
-                                                                                <span className="theme-muted text-[10px]">Order Total</span>
+                                                                            <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
                                                                                 <span className="font-bold text-orange-500 tabular-nums">
                                                                                     {formatReceiptAmount(getReceiptOrderTotal(order))}
                                                                                 </span>
+                                                                                <div className="flex items-center gap-1.5">
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => setSelectedLiveOrder(order)}
+                                                                                        className="rounded-md border border-[color:var(--app-border)]/40 px-2 py-0.5 text-[10px] font-semibold hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                                                                                    >
+                                                                                        View
+                                                                                    </button>
+                                                                                    {isOrderCancellable(order) && (
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            data-testid={`live-order-cancel-btn-${order.id}`}
+                                                                                            onClick={() => openCancelOrderModal(order)}
+                                                                                            className="rounded-md bg-rose-500/15 hover:bg-rose-600 text-rose-500 hover:text-white border border-rose-500/30 px-2 py-0.5 text-[10px] font-bold transition cursor-pointer"
+                                                                                        >
+                                                                                            Cancel Order
+                                                                                        </button>
+                                                                                    )}
+                                                                                </div>
                                                                             </div>
-                                                                        </button>
+                                                                        </div>
                                                                     );
                                                                 })}
                                                             </div>
@@ -3842,13 +3949,11 @@ export default function OwnerLayout() {
 
                 {/* Page */}
                 <main
-                    className={`w-full flex-1 px-2 sm:px-3 pt-1 pb-4 md:pb-6 ${
-                        isDashboardRoute ? "hidden" : ""
-                    } ${
-                        isFullHeightWorkspaceRoute
+                    className={`w-full flex-1 px-2 sm:px-3 pt-1 pb-4 md:pb-6 ${isDashboardRoute ? "hidden" : ""
+                        } ${isFullHeightWorkspaceRoute
                             ? "flex flex-col min-h-[calc(100vh-1rem)] min-h-[calc(100dvh-1rem)]"
                             : ""
-                    }`}
+                        }`}
                 >
                     {visibleNavItems.length === 0 ? (
                         <div className="theme-panel rounded-2xl p-6 text-sm">
@@ -3863,8 +3968,8 @@ export default function OwnerLayout() {
                         isDashboardRoute
                             ? "mt-0 border-t-0"
                             : isKitchenRoute || isInventoryRoute
-                            ? "mt-0"
-                            : "mt-20"
+                                ? "mt-0"
+                                : "mt-20"
                     }
                 />
             </div>
@@ -3964,14 +4069,121 @@ export default function OwnerLayout() {
                             )}
                         </div>
 
-                        <div className="mt-4 flex items-center justify-between border-t border-black/10 pt-3">
+                        <div className="mt-4 flex items-center justify-between border-t border-black/10 pt-3 gap-2">
                             <p className="theme-muted text-sm">
                                 {selectedLiveOrderItemCount} item
                                 {selectedLiveOrderItemCount === 1 ? "" : "s"}
                             </p>
-                            <p className="text-sm font-semibold">
-                                Total {formatReceiptAmount(getReceiptOrderTotal(selectedLiveOrder))}
-                            </p>
+                            <div className="flex items-center gap-3">
+                                <p className="text-sm font-semibold">
+                                    Total {formatReceiptAmount(getReceiptOrderTotal(selectedLiveOrder))}
+                                </p>
+                                {isOrderCancellable(selectedLiveOrder) && (
+                                    <button
+                                        type="button"
+                                        data-testid="live-order-modal-cancel-btn"
+                                        onClick={() => openCancelOrderModal(selectedLiveOrder)}
+                                        className="rounded-lg bg-rose-600 hover:bg-rose-700 px-3 py-1.5 text-xs font-bold text-white transition cursor-pointer"
+                                    >
+                                        Cancel Order
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Cancel Order Confirmation Modal */}
+            {cancelOrderTarget && (
+                <div
+                    data-testid="owner-cancel-order-modal"
+                    className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+                    onClick={() => !cancellingOrder && setCancelOrderTarget(null)}
+                >
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        className="theme-panel w-full max-w-md rounded-2xl p-5 shadow-2xl border border-rose-500/30 space-y-3"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-start justify-between gap-2">
+                            <div>
+                                <h3 className="text-base font-bold text-rose-500">
+                                    Cancel Order {cancelOrderTarget.orderNo || `#${cancelOrderTarget.id}`}
+                                </h3>
+                                <p className="text-xs theme-muted mt-0.5">
+                                    Table {cancelOrderTarget.tableNo || "--"} · Total {formatReceiptAmount(getReceiptOrderTotal(cancelOrderTarget))}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                disabled={cancellingOrder}
+                                onClick={() => setCancelOrderTarget(null)}
+                                className="theme-soft-button inline-flex h-7 w-7 items-center justify-center rounded-full"
+                                aria-label="Close cancel modal"
+                            >
+                                <X size={14} />
+                            </button>
+                        </div>
+
+                        {Array.isArray(cancelOrderTarget.items) && cancelOrderTarget.items.length > 0 && (
+                            <div className="rounded-xl border border-[color:var(--app-border)]/40 bg-black/5 dark:bg-white/5 p-2.5 space-y-1 max-h-32 overflow-y-auto text-xs">
+                                {cancelOrderTarget.items.map((it, idx) => (
+                                    <div key={it.id || idx} className="flex justify-between gap-2">
+                                        <span>{Number(it.qty || it.quantity || 1)}x {it.itemName || it.name}</span>
+                                        <span className="font-mono">{formatReceiptAmount(getReceiptItemLineTotal(it))}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        <div className="space-y-1.5">
+                            <label className="block text-xs font-bold">Cancellation Reason</label>
+                            <select
+                                value={cancelReasonPreset}
+                                onChange={(e) => setCancelReasonPreset(e.target.value)}
+                                className="w-full rounded-xl border border-[color:var(--app-border)]/40 bg-transparent px-3 py-2 text-xs outline-none"
+                            >
+                                <option value="Mistakenly placed">Mistakenly placed</option>
+                                <option value="Customer requested cancellation">Customer requested cancellation</option>
+                                <option value="Item unavailable">Item unavailable</option>
+                                <option value="Duplicate order">Duplicate order</option>
+                                <option value="Other">Other</option>
+                            </select>
+                            {cancelReasonPreset === "Other" && (
+                                <input
+                                    type="text"
+                                    value={cancelCustomReason}
+                                    onChange={(e) => setCancelCustomReason(e.target.value)}
+                                    placeholder="Enter custom cancellation reason..."
+                                    className="w-full rounded-xl border border-[color:var(--app-border)]/40 bg-transparent px-3 py-2 text-xs outline-none"
+                                />
+                            )}
+                        </div>
+
+                        {cancelOrderError && (
+                            <p className="text-xs text-rose-500 font-semibold">{cancelOrderError}</p>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2 pt-2">
+                            <button
+                                type="button"
+                                disabled={cancellingOrder}
+                                onClick={() => setCancelOrderTarget(null)}
+                                className="rounded-xl border border-[color:var(--app-border)]/40 px-4 py-2 text-xs font-bold cursor-pointer"
+                            >
+                                Keep Order
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="owner-confirm-cancel-order-btn"
+                                disabled={cancellingOrder}
+                                onClick={handleConfirmCancelOrder}
+                                className="rounded-xl bg-rose-600 hover:bg-rose-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                            >
+                                {cancellingOrder ? "Cancelling..." : "Confirm Cancel"}
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -4335,10 +4547,17 @@ export default function OwnerLayout() {
             <TableOrderModal
                 isOpen={Boolean(orderModalTable)}
                 onClose={() => setOrderModalTable(null)}
-                table={orderModalTable}
+                table={
+                    orderModalTable
+                        ? (tableOverview.tables || []).find((t) => Number(t.id) === Number(orderModalTable.id)) || orderModalTable
+                        : null
+                }
                 restaurantId={restaurantId}
                 onOpenAssignServer={(tbl) => setAssignServerModalTable(tbl)}
                 onOrderSuccess={async () => {
+                    await refreshTableOverview();
+                }}
+                onOrderCancelled={async () => {
                     await refreshTableOverview();
                 }}
             />

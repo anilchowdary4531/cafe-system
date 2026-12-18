@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import KitchenServiceQueue from "../components/server/KitchenServiceQueue";
+import {
+    ActivePlacedOrdersSection,
+    CancelledOrdersSection,
+    getOrderTotal,
+} from "../components/ActivePlacedOrdersSection";
+import CancelOrderDialog from "../components/CancelOrderDialog";
 import { DEFAULT_DELIVERED_DATE_FILTER } from "../utils/deliveryDateFilter";
 import {
     AlertTriangle,
@@ -988,30 +994,50 @@ export default function Server() {
                 const itemsToInclude = isKotReady ? (readyItemsInKot.length > 0 ? readyItemsInKot : rawItems) : readyItemsInKot;
 
                 const validItems = itemsToInclude.filter((it) => isGenuineFoodItem(it));
-                if (validItems.length > 0) {
+                validItems.forEach((it) => {
+                    const itemId = Number(it.kotItemId || it.id);
+                    if (!itemId || seenItemIds.has(itemId) || realtimeRemovedItemIds.has(itemId)) return;
+                    seenItemIds.add(itemId);
+                    const itemName = String(it.itemName || it.name || "").trim();
+                    if (!itemName) return;
+                    const resolvedTableId = kot.tableId ? Number(kot.tableId) : (kot.order?.tableId ? Number(kot.order.tableId) : (kot.tableSession?.tableId ? Number(kot.tableSession.tableId) : null));
+                    const resolvedTableNo = String(kot.tableNo || kot.order?.tableNo || "N/A").trim();
                     list.push({
-                        key: `ready-kot-${kot.id}`,
-                        id: kot.id,
+                        key: `ready-kotitem-${itemId}`,
+                        id: itemId,
+                        kotItemId: itemId,
+                        orderItemId: it.orderItemId || null,
+                        orderId: kot.orderId || null,
                         kotId: kot.id,
-                        orderId: kot.orderId,
-                        tableId: kot.tableId ? Number(kot.tableId) : (kot.order?.tableId ? Number(kot.order.tableId) : (kot.tableSession?.tableId ? Number(kot.tableSession.tableId) : null)),
-                        type: "KOT",
-                        kotNo: kot.kotNo || "",
+                        tableId: resolvedTableId,
+                        restaurantId: kot.restaurantId || restaurantId,
+                        type: "KOT_ITEM",
+                        kotNo: kot.kotNo || `KOT-${kot.id}`,
                         orderNo: kot.order?.orderNo || "",
-                        tableNo: String(kot.tableNo || kot.order?.tableNo || "N/A").trim(),
-                        waiterName: kot.waiterName || kot.order?.customerName || null,
+                        tableNo: resolvedTableNo,
+                        waiterName: kot.waiterName || kot.order?.assignedWaiterName || null,
                         stationName: kot.stationName || "Kitchen",
-                        readyAt: kot.updatedAt || kot.createdAt,
-                        itemsList: validItems.map((it) => ({
-                            id: it.id,
-                            name: it.itemName || it.name,
-                            itemName: it.itemName || it.name,
-                            qty: it.qty || it.quantity || 1,
-                            notes: it.notes,
-                            status: "READY",
-                        })),
+                        readyAt: it.readyAt || kot.updatedAt || kot.createdAt,
+                        name: itemName,
+                        itemName,
+                        qty: it.qty || it.quantity || 1,
+                        variantName: it.variantName || null,
+                        notes: it.notes || null,
+                        preparedByName: it.preparedByName || null,
+                        status: "READY",
+                        itemsList: [
+                            {
+                                id: itemId,
+                                orderItemId: it.orderItemId || null,
+                                name: itemName,
+                                itemName,
+                                qty: it.qty || it.quantity || 1,
+                                notes: it.notes || null,
+                                status: "READY",
+                            },
+                        ],
                     });
-                }
+                });
             });
         }
 
@@ -1108,7 +1134,6 @@ export default function Server() {
             callbacksRef.current.refreshLiveOrders?.({ force: true });
             callbacksRef.current.refreshReadyKots?.({ force: true });
             callbacksRef.current.refreshReadyRunnerData?.({ force: true });
-            callbacksRef.current.refreshServiceQueueData?.({ force: true });
 
             // Tenant isolation: Ignore events explicitly destined for a different restaurant
             if (restaurantId && data?.restaurantId && Number(data.restaurantId) !== Number(restaurantId)) {
@@ -1138,10 +1163,16 @@ export default function Server() {
                     if (isGenuineFoodItem(it) && it.status !== "CANCELLED") {
                         incomingReadyItems.push({
                             ...it,
-                            tableNo: it.tableNo || data.tableNo,
-                            tableId: it.tableId || data.tableId,
+                            kotItemId: it.kotItemId || it.id,
+                            tableNo: it.tableNo || data.tableNo || data.order?.tableNo,
+                            tableId: it.tableId || data.tableId || data.order?.tableId || data.tableSession?.tableId,
                             kotNo: it.kotNo || data.kotNo,
                             kotId: it.kotId || data.id,
+                            orderId: it.orderId || data.orderId || data.order?.id,
+                            orderNo: it.orderNo || data.orderNo || data.order?.orderNo,
+                            stationName: it.stationName || data.stationName || "Kitchen",
+                            waiterName: it.waiterName || data.waiterName || null,
+                            readyAt: it.readyAt || data.updatedAt || new Date().toISOString(),
                             restaurantId: it.restaurantId || data.restaurantId || restaurantId,
                             status: "READY",
                         });
@@ -1405,11 +1436,11 @@ export default function Server() {
         const handleConnect = () => {
             setRealtimeAddedReadyItems([]);
             setRealtimeRemovedItemIds(new Set());
+            setRealtimeItemStatusOverrides({});
             callbacksRef.current.refreshTables?.({ force: true });
             callbacksRef.current.refreshLiveOrders?.({ force: true });
             callbacksRef.current.refreshReadyKots?.({ force: true });
             callbacksRef.current.refreshReadyRunnerData?.({ force: true });
-            callbacksRef.current.refreshServiceQueueData?.({ force: true });
             callbacksRef.current.refreshServiceQueueData?.({ force: true });
         };
 
@@ -1977,14 +2008,7 @@ export default function Server() {
     }, [selectedTable?.activeOrders]);
 
     const placedOrdersSubtotal = useMemo(() => {
-        return activePlacedOrders.reduce((sum, ord) => {
-            const ordTotal = Number(ord?.total || 0);
-            if (ordTotal > 0) return sum + ordTotal;
-            const itemSum = Array.isArray(ord?.items)
-                ? ord.items.reduce((s, it) => s + Number(it?.total || Number(it?.price || 0) * Number(it?.qty || 1)), 0)
-                : 0;
-            return sum + itemSum;
-        }, 0);
+        return activePlacedOrders.reduce((sum, ord) => sum + getOrderTotal(ord), 0);
     }, [activePlacedOrders]);
 
     const selectedTableKey = selectedTable?.id ? String(selectedTable.id) : String(selectedTable?.tableNo || "");
@@ -2188,14 +2212,7 @@ export default function Server() {
             });
 
             if (res.data?.success) {
-                if (itemId && item.type !== "ORDER" && item.type !== "KOT") {
-                setRealtimeItemStatusOverrides((prev) => ({
-                    ...prev,
-                    [itemId]: { status: "SERVED", deliveryStatus: "DELIVERED" },
-                }));
-            }
-
-            showToast({
+                showToast({
                     title: "Table Freed 🎉",
                     message: `Table ${target.tableNo} is now free and available.`,
                     variant: "success",
@@ -2556,6 +2573,8 @@ export default function Server() {
                         serviceQueueData={serviceQueueData}
                         readyItemsFallback={readyItemsToDistribute}
                         distributingItemIds={distributingItemIds}
+                        realtimeRemovedItemIds={realtimeRemovedItemIds}
+                        realtimeItemStatusOverrides={realtimeItemStatusOverrides}
                         onPickUpItem={handlePickUpItem}
                         onMarkServed={handleMarkItemServed}
                         onViewHistory={() => {
@@ -2640,16 +2659,19 @@ export default function Server() {
                                                 <span className="text-xs font-black px-2 py-0.5 rounded bg-orange-500 text-white">
                                                     Table {item.tableNo}
                                                 </span>
-                                                <span className="text-[11px] font-mono text-[#429B50] font-bold" title="Authoritative KOTItem ID">
-                                                    Item #{item.kotItemId || item.id}
+                                                <span className="text-[11px] font-mono font-extrabold px-1.5 py-0.5 rounded bg-slate-100 text-[#1F2937] border border-slate-200">
+                                                    {item.kotNo || `KOT-${item.kotId}`}
                                                 </span>
-                                                {(item.kotNo || item.orderNo) && (
+                                                {(item.orderNo || item.orderId) && (
                                                     <span className="text-[11px] font-mono text-[#6B7280] font-semibold">
-                                                        #{item.kotNo || item.orderNo}
+                                                        Order #{item.orderNo || item.orderId}
                                                     </span>
                                                 )}
-                                                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-50 text-[#429B50] border border-emerald-200">
-                                                    {item.stationName}
+                                                <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-emerald-50 text-[#429B50] border border-emerald-200">
+                                                    READY
+                                                </span>
+                                                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-[#1F2937] border border-slate-200">
+                                                    {item.stationName || "Kitchen"}
                                                 </span>
                                             </div>
                                             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
@@ -2660,11 +2682,9 @@ export default function Server() {
                                                         {food.notes && <span className="text-[11px] italic text-amber-700 ml-1">({food.notes})</span>}
                                                     </span>
                                                 ))}
-                                                {item.waiterName && (
-                                                    <span className="text-[11px] text-[#6B7280]">
-                                                        Assigned: <strong className="text-[#1F2937]">{item.waiterName}</strong>
-                                                    </span>
-                                                )}
+                                                <span className="text-[11px] text-[#6B7280]">
+                                                    Server: <strong className={item.waiterName ? "text-[#1F2937]" : "text-amber-700"}>{item.waiterName || "Unassigned"}</strong>
+                                                </span>
                                             </div>
                                         </div>
 
@@ -2674,7 +2694,7 @@ export default function Server() {
                                             disabled={Boolean(distributingItemIds[item.kotItemId || item.id])}
                                             className={`px-3 py-1.5 rounded-lg bg-[#429B50] hover:bg-emerald-700 text-white font-black text-xs transition inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 ${distributingItemIds[item.kotItemId || item.id] ? "opacity-60 cursor-not-allowed" : ""}`}
                                         >
-                                            <Check className="h-3.5 w-3.5 stroke-[3]" /> {distributingItemIds[item.kotItemId || item.id] ? "Serving..." : "Served / Distributed"}
+                                            <Check className="h-3.5 w-3.5 stroke-[3]" /> {distributingItemIds[item.kotItemId || item.id] ? "Delivering..." : "Mark Delivered"}
                                         </button>
                                     </div>
                                 ))}
@@ -3546,79 +3566,15 @@ export default function Server() {
                                 )}
                             </div>
 
-                            {activePlacedOrders.length > 0 && (
-                                <div className="rounded-xl border border-sky-200 dark:border-sky-900/60 bg-sky-50/50 dark:bg-sky-950/20 p-2.5 space-y-2">
-                                    <div className="flex justify-between items-center text-xs font-bold text-sky-800 dark:text-sky-300">
-                                        <span>Active Placed Order(s)</span>
-                                        <div className="flex items-center gap-2">
-                                            <span className="text-[10px] font-mono font-bold text-sky-700 dark:text-sky-300">
-                                                {formatMoney(placedOrdersSubtotal)}
-                                            </span>
-                                            <span className="text-[10px] bg-sky-200/80 dark:bg-sky-800 text-sky-900 dark:text-sky-100 px-1.5 py-0.2 rounded-full font-mono">
-                                                {activePlacedOrders.length}
-                                            </span>
-                                        </div>
-                                    </div>
-                                    <div className="space-y-1.5 max-h-[25vh] overflow-y-auto">
-                                        {activePlacedOrders.map((ord) => (
-                                            <div key={ord.id || ord.orderNo} className="text-xs bg-white dark:bg-slate-800/80 p-2 rounded-lg border border-sky-100 dark:border-sky-900/40">
-                                                <div className="flex justify-between items-center gap-2 font-bold text-[11px]">
-                                                    <span className="text-slate-900 dark:text-white truncate">#{ord.orderNo || ord.id}</span>
-                                                    <div className="flex items-center gap-1.5 shrink-0">
-                                                        <span className="text-sky-600 dark:text-sky-400 font-extrabold">{ord.status}</span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleOpenCancelOrder(ord)}
-                                                            disabled={cancellingOrder}
-                                                            className="inline-flex items-center gap-1 rounded-md border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-2 py-0.5 text-[10px] font-bold text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/50 transition cursor-pointer disabled:opacity-50"
-                                                            aria-label={`Cancel Order #${ord.orderNo || ord.id}`}
-                                                        >
-                                                            <XCircle className="h-3 w-3" />
-                                                            Cancel Order
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                                {Array.isArray(ord.items) && ord.items.length > 0 && (
-                                                    <ul className="mt-1 space-y-0.5 text-[10px] text-slate-600 dark:text-slate-300">
-                                                        {ord.items.map((it) => (
-                                                            <li key={it.id} className="flex justify-between items-center">
-                                                                <span>{it.qty || 1}× {it.itemName}</span>
-                                                                {it.preparedByName && (
-                                                                    <span className="text-emerald-600 dark:text-emerald-400 text-[9px]">Chef: {it.preparedByName}</span>
-                                                                )}
-                                                            </li>
-                                                        ))}
-                                                    </ul>
-                                                )}
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
+                            <ActivePlacedOrdersSection
+                                activeOrders={activePlacedOrders}
+                                subtotal={placedOrdersSubtotal}
+                                cancellingOrder={cancellingOrder}
+                                onCancelOrder={handleOpenCancelOrder}
+                                formatMoney={formatMoney}
+                            />
 
-                            {tableCancelledOrders.length > 0 && (
-                                <div className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50/40 dark:bg-red-950/15 p-2.5 space-y-1.5">
-                                    <div className="flex justify-between items-center text-[11px] font-bold text-red-700 dark:text-red-400">
-                                        <span>Cancelled Order(s)</span>
-                                        <span className="text-[10px] font-mono">{tableCancelledOrders.length}</span>
-                                    </div>
-                                    <div className="space-y-1 max-h-[15vh] overflow-y-auto">
-                                        {tableCancelledOrders.map((ord) => (
-                                            <div key={`cancelled-${ord.id || ord.orderNo}`} className="text-[11px] bg-white/80 dark:bg-slate-800/60 p-2 rounded-lg border border-red-100 dark:border-red-900/40 flex justify-between items-start gap-2">
-                                                <div className="min-w-0">
-                                                    <p className="font-bold text-slate-700 dark:text-slate-200 line-through">#{ord.orderNo || ord.id}</p>
-                                                    {ord.cancellationReason && (
-                                                        <p className="text-[10px] text-red-600 dark:text-red-400 truncate">Reason: {ord.cancellationReason}</p>
-                                                    )}
-                                                </div>
-                                                <span className="shrink-0 rounded-full bg-red-500/15 text-red-600 dark:text-red-400 px-2 py-0.5 text-[9px] font-extrabold">
-                                                    CANCELLED
-                                                </span>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
+                            <CancelledOrdersSection cancelledOrders={tableCancelledOrders} />
 
                             <div className="space-y-2 max-h-[40vh] sm:max-h-[50vh] overflow-y-auto">
                                 {Object.values(cart).length === 0 ? (
@@ -3710,110 +3666,18 @@ export default function Server() {
             )}
 
             {/* Cancel Order Confirmation Dialog */}
-            {cancelOrderTarget && (
-                <div
-                    className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
-                    onClick={() => !cancellingOrder && setCancelOrderTarget(null)}
-                >
-                    <div
-                        role="dialog"
-                        aria-modal="true"
-                        aria-labelledby="cancel-order-dialog-title"
-                        className="w-full max-w-md rounded-2xl border border-[color:var(--app-border)] bg-white dark:bg-slate-900 p-5 shadow-2xl text-slate-900 dark:text-white space-y-4"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="flex items-start justify-between gap-3">
-                            <div>
-                                <p className="text-[11px] font-bold uppercase tracking-wider text-red-500">Cancel Order</p>
-                                <h3 id="cancel-order-dialog-title" className="text-base font-bold mt-0.5">
-                                    Order #{cancelOrderTarget.orderNo || cancelOrderTarget.id}
-                                </h3>
-                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                                    Table {selectedTable?.tableNo || cancelOrderTarget.tableNo || "-"} • {Array.isArray(cancelOrderTarget.items) ? cancelOrderTarget.items.length : 0} item(s)
-                                </p>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => !cancellingOrder && setCancelOrderTarget(null)}
-                                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                aria-label="Close cancel dialog"
-                            >
-                                <X className="h-4 w-4" />
-                            </button>
-                        </div>
-
-                        {["PREPARING", "READY", "PARTIALLY_DELIVERED"].includes(String(cancelOrderTarget.status || "").toUpperCase()) && (
-                            <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/40 p-3 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
-                                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                                <div>
-                                    <p className="font-bold">Kitchen preparation has already started ({cancelOrderTarget.status})</p>
-                                    <p className="mt-0.5 text-[11px]">
-                                        Confirming will immediately alert the kitchen and remove this order from active chef queues.
-                                    </p>
-                                </div>
-                            </div>
-                        )}
-
-                        {cancelError && (
-                            <div role="alert" className="rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-xs text-red-700 dark:text-red-300 font-medium">
-                                {cancelError}
-                            </div>
-                        )}
-
-                        <div className="space-y-2">
-                            <p className="text-xs font-bold text-slate-700 dark:text-slate-200">Select Cancellation Reason</p>
-                            <div className="grid grid-cols-2 gap-2">
-                                {["Mistakenly placed", "Customer changed order", "Duplicate order", "Other"].map((reasonOption) => {
-                                    const active = cancelReasonPreset === reasonOption;
-                                    return (
-                                        <button
-                                            key={reasonOption}
-                                            type="button"
-                                            onClick={() => setCancelReasonPreset(reasonOption)}
-                                            className={`rounded-xl border px-3 py-2 text-left text-xs font-semibold transition cursor-pointer ${
-                                                active
-                                                    ? "border-red-500 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300"
-                                                    : "border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
-                                            }`}
-                                        >
-                                            {reasonOption}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                            {cancelReasonPreset === "Other" && (
-                                <input
-                                    type="text"
-                                    value={cancelCustomReason}
-                                    onChange={(e) => setCancelCustomReason(e.target.value)}
-                                    placeholder="Enter cancellation reason..."
-                                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-xs outline-none focus:border-red-500"
-                                />
-                            )}
-                        </div>
-
-                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                            <button
-                                type="button"
-                                onClick={() => setCancelOrderTarget(null)}
-                                disabled={cancellingOrder}
-                                className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-50"
-                            >
-                                Go Back
-                            </button>
-                            <button
-                                type="button"
-                                onClick={handleConfirmCancelOrder}
-                                disabled={cancellingOrder || (cancelReasonPreset === "Other" && !cancelCustomReason.trim())}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 transition cursor-pointer disabled:opacity-50"
-                            >
-                                {cancellingOrder ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <XCircle className="h-3.5 w-3.5" />}
-                                Confirm Cancellation
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+            <CancelOrderDialog
+                order={cancelOrderTarget}
+                tableNo={selectedTable?.tableNo}
+                cancelling={cancellingOrder}
+                error={cancelError}
+                reasonPreset={cancelReasonPreset}
+                customReason={cancelCustomReason}
+                onReasonPresetChange={setCancelReasonPreset}
+                onCustomReasonChange={setCancelCustomReason}
+                onClose={() => setCancelOrderTarget(null)}
+                onConfirm={handleConfirmCancelOrder}
+            />
 
             {/* Integrated Modals & Drawers */}
             <WaitlistDrawer

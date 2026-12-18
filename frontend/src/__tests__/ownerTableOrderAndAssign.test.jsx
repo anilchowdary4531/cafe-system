@@ -212,5 +212,132 @@ describe("Owner Panel Direct Table Ordering & Server Assignment", () => {
             await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
             expect(axios.post.mock.calls[1][1].clientOperationId).toBe(firstOpId);
         });
+
+        it("renders individual active order cards with items, totals, and cancels only the selected order", async () => {
+            axios.get.mockResolvedValueOnce({ data: menuItems });
+            axios.post.mockResolvedValueOnce({
+                data: {
+                    success: true,
+                    order: {
+                        id: 1305,
+                        orderNo: "CK-202612180313-3-1305",
+                        status: "CANCELLED",
+                        cancellationReason: "Customer changed order",
+                    },
+                },
+            });
+
+            const onOrderCancelled = vi.fn();
+            const tableWithTwoOrders = {
+                id: 3,
+                tableNo: "3",
+                section: "Main Floor",
+                seats: 4,
+                isOccupied: true,
+                assignedWaiterId: 101,
+                assignedWaiterName: "Aarav",
+                activeOrders: [
+                    {
+                        id: 1305,
+                        orderNo: "CK-202612180313-3-1305",
+                        status: "PREPARING",
+                        paymentStatus: "PENDING",
+                        total: 294,
+                        items: [
+                            { id: 1, itemName: "Vankaya Baji", qty: 1 },
+                            { id: 2, itemName: "Gold Flake King's Blue (10 pcs)", qty: 1 },
+                        ],
+                    },
+                    {
+                        id: 1306,
+                        orderNo: "CK-202612180313-3-1306",
+                        status: "PLACED",
+                        paymentStatus: "PENDING",
+                        total: 513.45,
+                        items: [
+                            { id: 3, itemName: "Marlboro Advance Compact (10 pcs)", qty: 1 },
+                            { id: 4, itemName: "Gold Flake King's Blue (10 pcs)", qty: 1 },
+                            { id: 5, itemName: "Gold Flake Filter (10 pcs)", qty: 1 },
+                        ],
+                    },
+                ],
+            };
+
+            render(
+                <TableOrderModal
+                    isOpen={true}
+                    onClose={vi.fn()}
+                    table={tableWithTwoOrders}
+                    restaurantId={1}
+                    onOrderCancelled={onOrderCancelled}
+                />
+            );
+
+            await waitFor(() => expect(screen.getByText("Latte")).toBeInTheDocument());
+
+            // Both individual order cards, IDs, statuses, items, and totals are visible
+            expect(screen.getByText("#CK-202612180313-3-1305")).toBeInTheDocument();
+            expect(screen.getByText("#CK-202612180313-3-1306")).toBeInTheDocument();
+            expect(screen.getByText("PREPARING")).toBeInTheDocument();
+            expect(screen.getByText("PLACED")).toBeInTheDocument();
+            expect(screen.getByText("1× Vankaya Baji")).toBeInTheDocument();
+            expect(screen.getByText("1× Marlboro Advance Compact (10 pcs)")).toBeInTheDocument();
+            expect(screen.getByText("₹294.00")).toBeInTheDocument();
+            expect(screen.getByText("₹513.45")).toBeInTheDocument();
+            // Combined active orders subtotal (294 + 513.45 = 807.45) appears in header and footer
+            expect(screen.getAllByText("₹807.45").length).toBeGreaterThanOrEqual(2);
+
+            // Cancel Order 1 only
+            fireEvent.click(screen.getByRole("button", { name: "Cancel Order #CK-202612180313-3-1305" }));
+
+            // Confirmation dialog opens with kitchen preparation warning
+            expect(screen.getByText(/Kitchen preparation has already started \(PREPARING\)/i)).toBeInTheDocument();
+            fireEvent.click(screen.getByRole("button", { name: "Customer changed order" }));
+            fireEvent.click(screen.getByRole("button", { name: "Confirm Cancellation" }));
+
+            await waitFor(() => {
+                expect(axios.post).toHaveBeenCalledWith(
+                    expect.stringContaining("/owner/1/orders/1305/cancel"),
+                    { reason: "Customer changed order" }
+                );
+            });
+
+            expect(onOrderCancelled).toHaveBeenCalledTimes(1);
+            // Order 2 remains untouched in Active Placed Order(s), while Order 1 moves to Cancelled Order(s)
+            expect(screen.getByTestId("active-order-card-1306")).toBeInTheDocument();
+            expect(screen.queryByTestId("active-order-card-1305")).not.toBeInTheDocument();
+            expect(screen.getByText("Cancelled Order(s)")).toBeInTheDocument();
+        });
+
+        it("hides Cancel Order button for PAID orders", async () => {
+            axios.get.mockResolvedValueOnce({ data: menuItems });
+
+            render(
+                <TableOrderModal
+                    isOpen={true}
+                    onClose={vi.fn()}
+                    table={{
+                        id: 3,
+                        tableNo: "3",
+                        section: "Main Floor",
+                        seats: 4,
+                        activeOrders: [
+                            {
+                                id: 1400,
+                                orderNo: "CK-PAID-1400",
+                                status: "DELIVERED",
+                                paymentStatus: "PAID",
+                                total: 180,
+                                items: [{ id: 1, itemName: "Latte", qty: 1 }],
+                            },
+                        ],
+                    }}
+                    restaurantId={1}
+                />
+            );
+
+            await waitFor(() => expect(screen.getByText("#CK-PAID-1400")).toBeInTheDocument());
+            expect(screen.queryByRole("button", { name: /Cancel Order/i })).not.toBeInTheDocument();
+        });
     });
 });

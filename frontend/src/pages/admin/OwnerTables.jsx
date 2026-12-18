@@ -110,6 +110,7 @@ export default function OwnerTables() {
     const [nowTick, setNowTick] = useState(Date.now());
     const [acknowledgingTableId, setAcknowledgingTableId] = useState(null);
     const triggeredOccupancySyncRef = useRef(new Set());
+    const [unresolvedKitchenByTable, setUnresolvedKitchenByTable] = useState({});
 
     // Table Operations Modals State
     const [moveModalTable, setMoveModalTable] = useState(null);
@@ -357,6 +358,38 @@ export default function OwnerTables() {
 
         return 1;
     }, [user]);
+
+    const loadUnresolvedKitchenAlerts = useCallback(async () => {
+        if (!restaurantId) return;
+        try {
+            const res = await axios.get(`${API}/api/notifications`, {
+                params: { page: 1, limit: 50, restaurantId },
+            });
+            const list = res.data?.notifications || res.data?.data || [];
+            const nextMap = {};
+            for (const n of Array.isArray(list) ? list : []) {
+                const isAlert =
+                    String(n.notificationType || n.type || "").toUpperCase() === "UNFINISHED_KITCHEN_ITEMS_ALERT" ||
+                    n.data?.alertType === "UNFINISHED_KITCHEN_ITEMS";
+                if (!isAlert) continue;
+                if (String(n.data?.resolutionStatus || "").toUpperCase() === "RESOLVED") continue;
+                const items = Array.isArray(n.data?.items) ? n.data.items : [];
+                const unresolvedCount = items.filter((it) => !it.resolutionState || it.resolutionState === "UNRESOLVED").length;
+                if (unresolvedCount <= 0) continue;
+                const tid = Number(n.data?.tableId || 0);
+                if (tid) {
+                    nextMap[tid] = (nextMap[tid] || 0) + unresolvedCount;
+                }
+            }
+            setUnresolvedKitchenByTable(nextMap);
+        } catch {
+            // Non-blocking
+        }
+    }, [restaurantId]);
+
+    useEffect(() => {
+        loadUnresolvedKitchenAlerts();
+    }, [loadUnresolvedKitchenAlerts]);
     const restaurantSlug = user?.restaurant?.slug;
     const tableGroupStorageKey = restaurantId
         ? `${TABLE_GROUPS_STORAGE_PREFIX}_${restaurantId}`
@@ -912,6 +945,8 @@ export default function OwnerTables() {
         socket.on("food:delivered", handleOrderChange);
         socket.on("kitchen:item_served", handleOrderChange);
         socket.on("notification:new", handleNotificationNew);
+        socket.on("notification:updated", loadUnresolvedKitchenAlerts);
+        socket.on("kitchen:unfinished_items_alert", loadUnresolvedKitchenAlerts);
         socket.on("reservation:updated", handleReservationChange);
         socket.on("cleaner:table_dirty", handleReservationChange);
         socket.on("cleaner:table_cleaned", handleReservationChange);
@@ -2178,6 +2213,17 @@ export default function OwnerTables() {
                                                     </div>
 
                                                     <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                                        {unresolvedKitchenByTable[table.id] > 0 && (
+                                                            <Link
+                                                                to="/owner/notifications"
+                                                                onClick={(e) => e.stopPropagation()}
+                                                                data-testid={`table-unresolved-kitchen-badge-${table.id}`}
+                                                                className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-600 hover:bg-amber-500/25 transition"
+                                                                title="Unfinished kitchen items need owner review"
+                                                            >
+                                                                ⚠️ {unresolvedKitchenByTable[table.id]} Unresolved Kitchen
+                                                            </Link>
+                                                        )}
                                                         {showLongOccupancyAlert && (
                                                             <span
                                                                 data-testid={`long-occupancy-badge-${table.id}`}
@@ -2763,10 +2809,21 @@ export default function OwnerTables() {
             <TableOrderModal
                 isOpen={Boolean(orderModalTable)}
                 onClose={() => setOrderModalTable(null)}
-                table={orderModalTable}
+                table={
+                    orderModalTable
+                        ? (() => {
+                            const latest = tables.find((t) => Number(t.id) === Number(orderModalTable.id)) || orderModalTable;
+                            const latestSession = activeSessions[String(latest.id)] || latest.activeSession || orderModalTable.activeSession || null;
+                            return { ...latest, activeSession: latestSession };
+                        })()
+                        : null
+                }
                 restaurantId={restaurantId}
                 onOpenAssignServer={(tbl) => setAssignServerModalTable(tbl)}
                 onOrderSuccess={async () => {
+                    await loadTables();
+                }}
+                onOrderCancelled={async () => {
                     await loadTables();
                 }}
             />
