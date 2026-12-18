@@ -773,4 +773,41 @@ describe("Print-Based Order Serving Mode — Full Workflow & Edge Cases", () => 
     assert.equal(dupBulk.deliveredCount, 0);
     assert.equal(dupBulk.alreadyDelivered, true);
   });
+
+  it("rejects backwards status transition from SERVED to READY or PREPARING with 409 KOT_ITEM_ALREADY_DELIVERED", async () => {
+    const kotItem = {
+      id: 901,
+      kotId: 90,
+      orderItemId: 9001,
+      itemName: "Cappuccino",
+      qty: 1,
+      status: "SERVED",
+      deliveredAt: new Date(),
+    };
+    const kot = {
+      id: 90,
+      restaurantId: 1,
+      orderId: 900,
+      status: "SERVED",
+      items: [kotItem],
+    };
+    const prisma = {
+      kitchenOrderTicket: {
+        findFirst: async () => kot,
+      },
+    };
+
+    await assert.rejects(
+      () =>
+        updateKotItemStatus({
+          prisma,
+          kotId: 90,
+          itemId: 901,
+          restaurantId: 1,
+          nextStatus: "READY",
+          actor: { userId: 10, userName: "Chef", role: "CHEF" },
+        }),
+      (err) => err?.code === "KOT_ITEM_ALREADY_DELIVERED" && err?.status === 409
+    );
+  });
 });

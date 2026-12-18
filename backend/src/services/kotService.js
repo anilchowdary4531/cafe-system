@@ -153,13 +153,23 @@ export const createKotsForOrder = async ({ prisma, tx = prisma, order, actor, id
     if (order.tableSessionId) {
         const session = await tx.tableSession.findUnique({
             where: { id: order.tableSessionId },
-            select: { waiterId: true, waiterName: true },
+            select: { waiterId: true, waiterName: true, tableId: true },
         });
         if (session?.waiterId) {
             effectiveWaiterId = session.waiterId;
             effectiveWaiterName = session.waiterName || effectiveWaiterName;
+        } else if (session?.tableId && typeof tx.diningTable?.findUnique === "function") {
+            const dTable = await tx.diningTable.findUnique({
+                where: { id: session.tableId },
+                select: { assignedWaiterId: true, assignedWaiterName: true },
+            }).catch(() => null);
+            if (dTable?.assignedWaiterId) {
+                effectiveWaiterId = dTable.assignedWaiterId;
+                effectiveWaiterName = dTable.assignedWaiterName || effectiveWaiterName;
+            }
         }
-    } else if (order.tableNo) {
+    }
+    if (!effectiveWaiterId && order.tableNo && typeof tx.diningTable?.findMany === "function") {
         const matching = await tx.diningTable.findMany({
             where: { restaurantId, tableNo: String(order.tableNo).trim() },
             select: { assignedWaiterId: true, assignedWaiterName: true, section: true },
@@ -969,7 +979,13 @@ export const updateKotItemStatus = async ({ prisma, kotId, itemId, restaurantId,
         throw conflictErr;
     }
 
-    // Validate transition rules for OUT_FOR_SERVICE and SERVED/DELIVERED
+    // Validate transition rules for OUT_FOR_SERVICE, SERVED/DELIVERED, and prevent delivered regression
+    if ((currentItemStatus === "SERVED" || currentItemStatus === "DELIVERED") && status !== "SERVED" && status !== "CANCELLED") {
+        const err = new Error(`Item is already delivered (${currentItemStatus}) and cannot transition back to '${status}'.`);
+        err.status = 409;
+        err.code = "KOT_ITEM_ALREADY_DELIVERED";
+        throw err;
+    }
     if (status === "OUT_FOR_SERVICE") {
         if (currentItemStatus !== "READY") {
             const err = new Error(`Cannot mark item OUT_FOR_SERVICE from '${currentItemStatus}'. Item must be READY.`);
@@ -1186,13 +1202,17 @@ export const reprintKot = async ({ prisma, kotId, restaurantId, actor = null, ne
 };
 
 const formatCanonicalServiceItem = (it, rid) => {
+    const resolvedTable =
+        it.kot?.tableSession?.table ||
+        it.kot?.order?.tableSession?.table ||
+        null;
     const resolvedTableId =
         it.kot?.tableSession?.tableId ||
         it.kot?.order?.tableSession?.tableId ||
+        resolvedTable?.id ||
         null;
     const resolvedSection =
-        it.kot?.tableSession?.table?.section ||
-        it.kot?.order?.tableSession?.table?.section ||
+        resolvedTable?.section ||
         null;
     const rawStatus = String(it.status || "PENDING").toUpperCase();
     const deliveryStatus =
@@ -1203,6 +1223,14 @@ const formatCanonicalServiceItem = (it, rid) => {
                 : rawStatus === "READY"
                     ? "READY_TO_SERVE"
                     : "IN_KITCHEN";
+
+    const kotWaiterName = it.kot?.waiterId
+        ? (it.kot?.waiterName || null)
+        : (it.kot?.waiterName && it.kot?.waiterName !== it.kot?.order?.customerName && it.kot?.waiterName !== "Staff"
+            ? it.kot.waiterName
+            : null);
+    const resolvedWaiterId = it.kot?.waiterId || resolvedTable?.assignedWaiterId || null;
+    const resolvedWaiterName = kotWaiterName || resolvedTable?.assignedWaiterName || null;
 
     return {
         ...it,
@@ -1216,8 +1244,8 @@ const formatCanonicalServiceItem = (it, rid) => {
         tableId: resolvedTableId,
         section: resolvedSection,
         tableNo: String(it.kot?.tableNo || it.kot?.order?.tableNo || "N/A").trim(),
-        waiterId: it.kot?.waiterId || null,
-        waiterName: it.kot?.waiterId ? (it.kot?.waiterName || null) : (it.kot?.waiterName && it.kot?.waiterName !== it.kot?.order?.customerName ? it.kot.waiterName : null),
+        waiterId: resolvedWaiterId,
+        waiterName: resolvedWaiterName,
         printed: Boolean(it.kot?.printed),
         printStatus: it.kot?.printStatus || (it.kot?.printed ? "PRINTED" : "NOT_PRINTED"),
         printedAt: it.kot?.printedAt || null,
@@ -1282,6 +1310,8 @@ const SERVICE_ITEM_INCLUDE = {
                             id: true,
                             tableNo: true,
                             section: true,
+                            assignedWaiterId: true,
+                            assignedWaiterName: true,
                         },
                     },
                 },
@@ -1313,6 +1343,8 @@ const SERVICE_ITEM_INCLUDE = {
                                     id: true,
                                     tableNo: true,
                                     section: true,
+                                    assignedWaiterId: true,
+                                    assignedWaiterName: true,
                                 },
                             },
                         },

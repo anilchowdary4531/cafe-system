@@ -173,7 +173,7 @@ describe("CANONICAL READY-TO-DISTRIBUTE FRONTEND SYNC SUITE", () => {
         // Queue card displays the exact canonical item
         expect(screen.getByText("Margherita Pizza")).toBeInTheDocument();
         expect(screen.getByText("(Extra basil)")).toBeInTheDocument();
-        expect(screen.getByText("#KOT-101")).toBeInTheDocument();
+        expect(screen.getByText(/KOT-101/)).toBeInTheDocument();
     });
 
     it("Criteria B: Multiple READY items display exact count in header and match queue length", async () => {
@@ -308,7 +308,7 @@ describe("CANONICAL READY-TO-DISTRIBUTE FRONTEND SYNC SUITE", () => {
             </MemoryRouter>
         );
 
-        const markServedBtn = await screen.findByRole("button", { name: /Served \/ Distributed/i });
+        const markServedBtn = await screen.findByRole("button", { name: /Mark Delivered/i });
         fireEvent.click(markServedBtn);
 
         await waitFor(() => {

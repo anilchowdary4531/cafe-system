@@ -400,6 +400,29 @@ test("TIFFZY COMPLETE KITCHEN -> SERVER NOTIFICATION FLOW AUDIT + FIX TEST SUITE
     assert.equal(readyNotif.idempotencyKey, `food_ready_${rid1}_${createdKotItemId}_${serverA.id}_READY`);
   });
 
+  // TEST 11: Duplicate READY event does not create duplicate notification
+  await t.test("11. Duplicate READY event does NOT create duplicate notification (Idempotency Key)", async () => {
+    const res = await app.inject({
+      method: "PUT",
+      url: `/owner/${rid1}/kots/${createdKotId}/items/${createdKotItemId}/status`,
+      headers: { authorization: `Bearer ${chefToken}` },
+      payload: { status: "READY" },
+    });
+
+    assert.equal(res.statusCode, 200);
+
+    const readyNotifs = await prisma.notification.findMany({
+      where: {
+        restaurantId: rid1,
+        notificationType: NOTIFICATION_TYPES.FOOD_READY,
+        recipientType: RECIPIENT_TYPES.USER,
+        recipientId: serverA.id,
+      },
+    });
+
+    assert.equal(readyNotifs.length, 1);
+  });
+
   // TEST 7: Server delivery -> SERVED notification created
   await t.test("7. Server delivery -> SERVED (ORDER_DELIVERED) notification created for responsible Server", async () => {
     const res = await app.inject({
@@ -497,29 +520,6 @@ test("TIFFZY COMPLETE KITCHEN -> SERVER NOTIFICATION FLOW AUDIT + FIX TEST SUITE
       headers: { authorization: `Bearer ${otherServerToken}` },
     });
     assert.equal(JSON.parse(countRes.payload).count, 0);
-  });
-
-  // TEST 11: Duplicate READY event does not create duplicate notification
-  await t.test("11. Duplicate READY event does NOT create duplicate notification (Idempotency Key)", async () => {
-    const res = await app.inject({
-      method: "PUT",
-      url: `/owner/${rid1}/kots/${createdKotId}/items/${createdKotItemId}/status`,
-      headers: { authorization: `Bearer ${chefToken}` },
-      payload: { status: "READY" },
-    });
-
-    assert.equal(res.statusCode, 200);
-
-    const readyNotifs = await prisma.notification.findMany({
-      where: {
-        restaurantId: rid1,
-        notificationType: NOTIFICATION_TYPES.FOOD_READY,
-        recipientType: RECIPIENT_TYPES.USER,
-        recipientId: serverA.id,
-      },
-    });
-
-    assert.equal(readyNotifs.length, 1);
   });
 
   // TEST 12: Duplicate order event does not create duplicate notification

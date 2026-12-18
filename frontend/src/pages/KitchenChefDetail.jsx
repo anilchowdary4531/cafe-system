@@ -437,6 +437,9 @@ export default function KitchenChefDetail() {
     socket.on("kot:priority_updated", handleKotUpdated);
     socket.on("kitchen.item.preparing", handleKitchenUpdate);
     socket.on("kitchen.item.ready", handleKitchenUpdate);
+    socket.on("kitchen:item_ready", handleKitchenUpdate);
+    socket.on("kitchen:item_served", handleKitchenUpdate);
+    socket.on("food:delivered", handleKitchenUpdate);
     socket.on("server.item.picked_up", handleKitchenUpdate);
     socket.on("server.item.delivered", handleKitchenUpdate);
 
@@ -466,6 +469,9 @@ export default function KitchenChefDetail() {
       socket.off("kot:priority_updated", handleKotUpdated);
       socket.off("kitchen.item.preparing", handleKitchenUpdate);
       socket.off("kitchen.item.ready", handleKitchenUpdate);
+      socket.off("kitchen:item_ready", handleKitchenUpdate);
+      socket.off("kitchen:item_served", handleKitchenUpdate);
+      socket.off("food:delivered", handleKitchenUpdate);
       socket.off("server.item.picked_up", handleKitchenUpdate);
       socket.off("server.item.delivered", handleKitchenUpdate);
     };
@@ -648,9 +654,27 @@ export default function KitchenChefDetail() {
       const key = `item_${item.id}`;
       setActionInProgress((prev) => ({ ...prev, [key]: true }));
       try {
-        await api.put(`/owner/${restaurantId}/kitchen/items/${item.id}/status`, {
+        const res = await api.put(`/owner/${restaurantId}/kitchen/items/${item.id}/status`, {
           status: nextStatus,
         });
+        const updatedKot = res.data?.kot;
+        setPrintKdsKots((prev) =>
+          prev.map((k) =>
+            Number(k.id) === Number(kot?.id)
+              ? {
+                ...k,
+                ...(updatedKot || {}),
+                items: Array.isArray(updatedKot?.items) && updatedKot.items.length > 0
+                  ? updatedKot.items
+                  : (k.items || []).map((it) =>
+                      Number(it.id) === Number(item.id)
+                        ? { ...it, status: nextStatus }
+                        : it
+                    ),
+              }
+              : k
+          )
+        );
         showToast(`${item.itemName || item.name} updated`, "success");
         await loadStationData(true);
         await loadHistoryData(1, true);

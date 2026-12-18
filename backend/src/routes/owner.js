@@ -45,6 +45,13 @@ import {
 } from "../services/loyaltyService.js";
 import { buildSettlementController } from "../controllers/settlementController.js";
 import {
+  detectUnfinishedKitchenItemsForSessions,
+  notifyOwnerOfUnfinishedKitchenItems,
+  resolveUnfinishedKitchenItems,
+  auditStaleKots,
+  reconcileStaleKots,
+} from "../services/tableUnfinishedKitchenService.js";
+import {
   createPrinter,
   createStation,
   deletePrinter,
@@ -834,7 +841,7 @@ export default async function ownerRoutes(app, deps = {}) {
         select: { id: true, slug: true },
       });
       if (!restaurant) return reply.code(404).send({ message: "Restaurant not found" });
-      const activeStatuses = ["PLACED", "ACCEPTED", "PREPARING", "READY"];
+      const activeStatuses = ["PLACED", "ACCEPTED", "PREPARING", "READY", "PARTIALLY_DELIVERED"];
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       const tomorrow = new Date(today);
@@ -904,6 +911,7 @@ export default async function ownerRoutes(app, deps = {}) {
                 qty: true,
                 price: true,
                 total: true,
+                status: true,
               },
               orderBy: { id: "asc" },
             },
@@ -1035,13 +1043,13 @@ export default async function ownerRoutes(app, deps = {}) {
           total: Number(order.total || 0),
           items: Array.isArray(order.items)
             ? order.items.map((item) => ({
-                id: item.id,
-                itemName: item.itemName,
-                preparedByName: item.preparedByName || null,
-                qty: Number(item.qty || 0),
-                price: Number(item.price || 0),
-                total: Number(item.total || 0),
-              }))
+              id: item.id,
+              itemName: item.itemName,
+              preparedByName: item.preparedByName || null,
+              qty: Number(item.qty || 0),
+              price: Number(item.price || 0),
+              total: Number(item.total || 0),
+            }))
             : [],
         };
 
@@ -1090,7 +1098,7 @@ export default async function ownerRoutes(app, deps = {}) {
         let token = table.qrToken;
         if (!token) {
           token = crypto.randomBytes(16).toString("hex");
-          prisma.diningTable.update({ where: { id: table.id }, data: { qrToken: token } }).catch(() => {});
+          prisma.diningTable.update({ where: { id: table.id }, data: { qrToken: token } }).catch(() => { });
         }
         return {
           ...table,
@@ -1098,176 +1106,223 @@ export default async function ownerRoutes(app, deps = {}) {
           qrCodeUrl: buildQrTargetUrl(restaurant.slug, table.tableNo),
           qrTargetUrl: `/order/table/${token}`,
           ...(function buildTableState() {
-          const tid = Number(table.id);
-          const tableActiveOrders = activeOrdersByTableId.has(tid)
-            ? activeOrdersByTableId.get(tid)
-            : [];
+            const tid = Number(table.id);
+            const tableActiveOrders = activeOrdersByTableId.has(tid)
+              ? activeOrdersByTableId.get(tid)
+              : [];
 
-          const latestOrder = latestOrderByTableId.get(tid) || null;
-          const activeSession = activeSessionsByTableId.get(tid) || null;
+            const latestOrder = latestOrderByTableId.get(tid) || null;
+            const activeSession = activeSessionsByTableId.get(tid) || null;
 
-          const resById = reservationsByTableId.get(tid) || [];
-          let tableResList = resById;
-          if (!tableResList.length) {
-            const exactMatches = tableIdsByExactNo.get(String(table.tableNo || "").trim()) || [];
-            if (exactMatches.length === 1 && exactMatches[0] === tid) {
-              const resByNo = reservationsByTableNo.get(String(table.tableNo || "").trim()) || [];
-              tableResList = resByNo.filter((r) => !r.tableId || Number(r.tableId) === tid);
-            }
-          }
-
-          const now = new Date();
-          const localYear = now.getFullYear();
-          const localMonth = String(now.getMonth() + 1).padStart(2, "0");
-          const localDay = String(now.getDate()).padStart(2, "0");
-          const todayStr = `${localYear}-${localMonth}-${localDay}`;
-          const currentMin = now.getHours() * 60 + now.getMinutes();
-
-          let activeRes = null;
-          let upcomingRes = null;
-
-          for (const res of tableResList) {
-            if (["COMPLETED", "CANCELLED", "NO_SHOW"].includes(String(res.status || "").toUpperCase())) {
-              continue;
+            const resById = reservationsByTableId.get(tid) || [];
+            let tableResList = resById;
+            if (!tableResList.length) {
+              const exactMatches = tableIdsByExactNo.get(String(table.tableNo || "").trim()) || [];
+              if (exactMatches.length === 1 && exactMatches[0] === tid) {
+                const resByNo = reservationsByTableNo.get(String(table.tableNo || "").trim()) || [];
+                tableResList = resByNo.filter((r) => !r.tableId || Number(r.tableId) === tid);
+              }
             }
 
-            const resDateObj = new Date(res.reservationDate);
-            const resYearUTC = resDateObj.getUTCFullYear();
-            const resMonthUTC = String(resDateObj.getUTCMonth() + 1).padStart(2, "0");
-            const resDayUTC = String(resDateObj.getUTCDate()).padStart(2, "0");
-            const resDateStrUTC = `${resYearUTC}-${resMonthUTC}-${resDayUTC}`;
+            const now = new Date();
+            const localYear = now.getFullYear();
+            const localMonth = String(now.getMonth() + 1).padStart(2, "0");
+            const localDay = String(now.getDate()).padStart(2, "0");
+            const todayStr = `${localYear}-${localMonth}-${localDay}`;
+            const currentMin = now.getHours() * 60 + now.getMinutes();
 
-            const resYearLoc = resDateObj.getFullYear();
-            const resMonthLoc = String(resDateObj.getMonth() + 1).padStart(2, "0");
-            const resDayLoc = String(resDateObj.getDate()).padStart(2, "0");
-            const resDateStrLoc = `${resYearLoc}-${resMonthLoc}-${resDayLoc}`;
+            let activeRes = null;
+            let upcomingRes = null;
 
-            const resDateStr = (resDateStrUTC === todayStr || resDateStrLoc === todayStr) ? todayStr : resDateStrUTC;
+            for (const res of tableResList) {
+              if (["COMPLETED", "CANCELLED", "NO_SHOW"].includes(String(res.status || "").toUpperCase())) {
+                continue;
+              }
 
-            if (resDateStr < todayStr) continue;
-            if (resDateStr > todayStr) {
-              if (!upcomingRes) upcomingRes = res;
-              continue;
+              const resDateObj = new Date(res.reservationDate);
+              const resYearUTC = resDateObj.getUTCFullYear();
+              const resMonthUTC = String(resDateObj.getUTCMonth() + 1).padStart(2, "0");
+              const resDayUTC = String(resDateObj.getUTCDate()).padStart(2, "0");
+              const resDateStrUTC = `${resYearUTC}-${resMonthUTC}-${resDayUTC}`;
+
+              const resYearLoc = resDateObj.getFullYear();
+              const resMonthLoc = String(resDateObj.getMonth() + 1).padStart(2, "0");
+              const resDayLoc = String(resDateObj.getDate()).padStart(2, "0");
+              const resDateStrLoc = `${resYearLoc}-${resMonthLoc}-${resDayLoc}`;
+
+              const resDateStr = (resDateStrUTC === todayStr || resDateStrLoc === todayStr) ? todayStr : resDateStrUTC;
+
+              if (resDateStr < todayStr) continue;
+              if (resDateStr > todayStr) {
+                if (!upcomingRes) upcomingRes = res;
+                continue;
+              }
+
+              const startMin = helperTimeToMinutes(res.startTime);
+              let endMin = helperTimeToMinutes(res.endTime);
+              if (endMin <= startMin) endMin += 1440;
+
+              if (currentMin >= endMin) {
+                continue;
+              }
+
+              if (currentMin >= Math.max(0, startMin - 60) && currentMin < endMin) {
+                if (!activeRes) activeRes = res;
+              } else if (startMin > currentMin && !upcomingRes) {
+                upcomingRes = res;
+              }
             }
 
-            const startMin = helperTimeToMinutes(res.startTime);
-            let endMin = helperTimeToMinutes(res.endTime);
-            if (endMin <= startMin) endMin += 1440;
-
-            if (currentMin >= endMin) {
-              continue;
-            }
-
-            if (currentMin >= Math.max(0, startMin - 60) && currentMin < endMin) {
-              if (!activeRes) activeRes = res;
-            } else if (startMin > currentMin && !upcomingRes) {
-              upcomingRes = res;
-            }
-          }
-
-          const activeItemCount = tableActiveOrders.reduce(
-            (sum, order) =>
-              sum +
-              (Array.isArray(order.items)
-                ? order.items.reduce(
+            const activeItemCount = tableActiveOrders.reduce(
+              (sum, order) =>
+                sum +
+                (Array.isArray(order.items)
+                  ? order.items.reduce(
                     (itemSum, item) => itemSum + Number(item.qty || 0),
                     0
                   )
-                : 0),
-            0
-          );
+                  : 0),
+              0
+            );
 
-          const hasActiveSession = Boolean(activeSession && ["OPEN", "BILLING", "PAID"].includes(activeSession.status));
-          const hasInFlightOrders = Array.isArray(tableActiveOrders) && tableActiveOrders.some((o) =>
-            ["PLACED", "ACCEPTED", "PREPARING", "READY"].includes(String(o.status || "").toUpperCase())
-          );
-          const isOccupied = hasActiveSession || hasInFlightOrders;
-          const isReserved = !isOccupied && Boolean(activeRes);
-          const isBlocked = Boolean(table.isBlocked);
+            const hasActiveSession = Boolean(activeSession && ["OPEN", "BILLING", "PAID"].includes(activeSession.status));
+            const hasInFlightOrders = Array.isArray(tableActiveOrders) && tableActiveOrders.some((o) =>
+              ["PLACED", "ACCEPTED", "PREPARING", "READY", "PARTIALLY_DELIVERED"].includes(String(o.status || "").toUpperCase())
+            );
+            const isOccupied = hasActiveSession || hasInFlightOrders;
+            const isReserved = !isOccupied && Boolean(activeRes);
+            const isBlocked = Boolean(table.isBlocked);
 
-          const resolveCanonicalActiveOrderStatus = (orders, fallbackLatest) => {
-            if (Array.isArray(orders) && orders.length > 0) {
-              const nonCancelled = orders.filter((o) => String(o.status || "").toUpperCase() !== "CANCELLED");
-              if (nonCancelled.length > 0) {
-                const isOrderDelivered = (o) => ["DELIVERED", "SERVED", "COMPLETED", "PAYMENT_PENDING"].includes(String(o.status || "").toUpperCase());
-                const someDelivered = nonCancelled.some(isOrderDelivered);
-                const somePending = nonCancelled.some((o) => !isOrderDelivered(o));
+            const resolveCanonicalActiveOrderStatus = (orders, fallbackLatest) => {
+              if (Array.isArray(orders) && orders.length > 0) {
+                const nonCancelled = orders.filter((o) => String(o.status || "").toUpperCase() !== "CANCELLED");
+                if (nonCancelled.length > 0) {
+                  const isOrderDelivered = (o) => ["DELIVERED", "SERVED", "COMPLETED", "PAYMENT_PENDING"].includes(String(o.status || "").toUpperCase());
+                  const someDelivered = nonCancelled.some(isOrderDelivered);
+                  const somePending = nonCancelled.some((o) => !isOrderDelivered(o));
 
-                if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "PARTIALLY_DELIVERED") || (someDelivered && somePending)) {
-                  return "PARTIALLY_DELIVERED";
+                  if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "PARTIALLY_DELIVERED") || (someDelivered && somePending)) {
+                    return "PARTIALLY_DELIVERED";
+                  }
+                  if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "READY")) return "READY";
+                  if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "PREPARING")) return "PREPARING";
+                  if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "ACCEPTED")) return "ACCEPTED";
+                  if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "PLACED")) return "PLACED";
+
+                  const allDelivered = nonCancelled.every(isOrderDelivered);
+                  if (allDelivered) {
+                    const anyUnpaid = nonCancelled.some((o) => !["PAID", "SUCCESS"].includes(String(o.paymentStatus || "").toUpperCase()));
+                    if (anyUnpaid) return "DELIVERED";
+                    return "PAID";
+                  }
                 }
-                if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "READY")) return "READY";
-                if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "PREPARING")) return "PREPARING";
-                if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "ACCEPTED")) return "ACCEPTED";
-                if (nonCancelled.some((o) => String(o.status || "").toUpperCase() === "PLACED")) return "PLACED";
+                return orders[orders.length - 1]?.status || null;
+              }
 
-                const allDelivered = nonCancelled.every(isOrderDelivered);
-                if (allDelivered) {
-                  const anyUnpaid = nonCancelled.some((o) => !["PAID", "SUCCESS"].includes(String(o.paymentStatus || "").toUpperCase()));
-                  if (anyUnpaid) return "DELIVERED";
+              if (fallbackLatest && activeSession) {
+                const ls = String(fallbackLatest.status || "").toUpperCase();
+                const lp = String(fallbackLatest.paymentStatus || "").toUpperCase();
+                if (["DELIVERED", "SERVED", "COMPLETED", "PAYMENT_PENDING"].includes(ls)) {
+                  if (lp !== "PAID" && lp !== "SUCCESS") return "DELIVERED";
                   return "PAID";
                 }
+                return ls;
               }
-              return orders[orders.length - 1]?.status || null;
+
+              return null;
+            };
+
+            const activeOrderStatus = resolveCanonicalActiveOrderStatus(tableActiveOrders, activeSession ? latestOrder : null);
+
+            const hasPendingCleaning = pendingCleaningTableIds.has(tid);
+            let isDirty = table.cleaningStatus === "DIRTY" || table.status === "DIRTY";
+
+            let canonicalStatus = "AVAILABLE";
+            if (isBlocked) {
+              canonicalStatus = "BLOCKED";
+            } else if (isOccupied) {
+              canonicalStatus = activeSession?.status === "BILLING"
+                ? "BILLING"
+                : activeOrderStatus === "DELIVERED"
+                  ? "DELIVERED"
+                  : activeOrderStatus === "PAYMENT_PENDING"
+                    ? "PAYMENT_PENDING"
+                    : "OCCUPIED";
+            } else if (isDirty) {
+              canonicalStatus = "DIRTY";
+            } else if (isReserved) {
+              canonicalStatus = "RESERVED";
             }
 
-            if (fallbackLatest && activeSession) {
-              const ls = String(fallbackLatest.status || "").toUpperCase();
-              const lp = String(fallbackLatest.paymentStatus || "").toUpperCase();
-              if (["DELIVERED", "SERVED", "COMPLETED", "PAYMENT_PENDING"].includes(ls)) {
-                if (lp !== "PAID" && lp !== "SUCCESS") return "DELIVERED";
-                return "PAID";
-              }
-              return ls;
+            if (!isOccupied) {
+              return {
+                id: table.id,
+                tableNo: table.tableNo,
+                status: canonicalStatus,
+                cleaningStatus: isDirty ? "DIRTY" : (table.cleaningStatus || "CLEAN"),
+                isOccupied: false,
+                isReserved,
+                isBlocked,
+                blockReason: table.blockReason || null,
+                blockedAt: table.blockedAt || null,
+                blockedByName: table.blockedByName || null,
+                activeReservation: activeRes ? {
+                  id: activeRes.id,
+                  reservationNo: activeRes.reservationNo,
+                  startTime: activeRes.startTime,
+                  endTime: activeRes.endTime,
+                  customerName: activeRes.customerName,
+                  customerPhone: activeRes.customerPhone,
+                  guestCount: activeRes.guestCount,
+                  status: activeRes.status,
+                } : null,
+                upcomingReservation: upcomingRes ? {
+                  id: upcomingRes.id,
+                  reservationNo: upcomingRes.reservationNo,
+                  startTime: upcomingRes.startTime,
+                  endTime: upcomingRes.endTime,
+                  customerName: upcomingRes.customerName,
+                  guestCount: upcomingRes.guestCount,
+                  status: upcomingRes.status,
+                } : null,
+                assignedWaiterId: table.assignedWaiterId || null,
+                assignedWaiterName: table.assignedWaiterName || null,
+                assignedServer: table.assignedWaiterName || null,
+                assignedServerId: table.assignedWaiterId || null,
+                assignedServerName: table.assignedWaiterName || null,
+                version: Number(table.updatedAt ? new Date(table.updatedAt).getTime() : Date.now()),
+                updatedAt: table.updatedAt ? new Date(table.updatedAt).toISOString() : new Date().toISOString(),
+                occupiedSince: null,
+                activeOrderCount: 0,
+                activeItemCount: 0,
+                activeOrders: [],
+                activeOrderStatus: null,
+                paymentStatus: null,
+                session: { status: "CLOSED" },
+                activeSession: null,
+                lastOrderStatus: null,
+                lastPaymentStatus: null,
+                lastOrderNo: null,
+                lastOrderAt: null,
+              };
             }
 
-            return null;
-          };
+            const resolvedWaiterId = activeSession?.waiterId || table.assignedWaiterId || null;
+            const resolvedWaiterName = activeSession?.waiterName || table.assignedWaiterName || null;
+            const occState = computeSessionOccupancyState(activeSession);
 
-          const activeOrderStatus = resolveCanonicalActiveOrderStatus(tableActiveOrders, activeSession ? latestOrder : null);
-
-          const hasPendingCleaning = pendingCleaningTableIds.has(tid);
-          let isDirty = table.cleaningStatus === "DIRTY" || table.status === "DIRTY";
-
-          let canonicalStatus = "AVAILABLE";
-          if (isBlocked) {
-            canonicalStatus = "BLOCKED";
-          } else if (isOccupied) {
-            canonicalStatus = activeSession?.status === "BILLING"
-              ? "BILLING"
-              : activeOrderStatus === "DELIVERED"
-              ? "DELIVERED"
-              : activeOrderStatus === "PAYMENT_PENDING"
-              ? "PAYMENT_PENDING"
-              : "OCCUPIED";
-          } else if (isDirty) {
-            canonicalStatus = "DIRTY";
-          } else if (isReserved) {
-            canonicalStatus = "RESERVED";
-          }
-
-          if (!isOccupied) {
             return {
               id: table.id,
               tableNo: table.tableNo,
               status: canonicalStatus,
-              cleaningStatus: isDirty ? "DIRTY" : (table.cleaningStatus || "CLEAN"),
-              isOccupied: false,
-              isReserved,
-              isBlocked,
-              blockReason: table.blockReason || null,
-              blockedAt: table.blockedAt || null,
-              blockedByName: table.blockedByName || null,
-              activeReservation: activeRes ? {
-                id: activeRes.id,
-                reservationNo: activeRes.reservationNo,
-                startTime: activeRes.startTime,
-                endTime: activeRes.endTime,
-                customerName: activeRes.customerName,
-                customerPhone: activeRes.customerPhone,
-                guestCount: activeRes.guestCount,
-                status: activeRes.status,
-              } : null,
+              cleaningStatus: table.cleaningStatus || "CLEAN",
+              isOccupied: true,
+              isReserved: false,
+              isBlocked: false,
+              blockReason: null,
+              blockedAt: null,
+              blockedByName: null,
+              activeReservation: null,
               upcomingReservation: upcomingRes ? {
                 id: upcomingRes.id,
                 reservationNo: upcomingRes.reservationNo,
@@ -1277,130 +1332,83 @@ export default async function ownerRoutes(app, deps = {}) {
                 guestCount: upcomingRes.guestCount,
                 status: upcomingRes.status,
               } : null,
-              assignedWaiterId: table.assignedWaiterId || null,
-              assignedWaiterName: table.assignedWaiterName || null,
-              assignedServer: table.assignedWaiterName || null,
-              assignedServerId: table.assignedWaiterId || null,
-              assignedServerName: table.assignedWaiterName || null,
-              version: Number(table.updatedAt ? new Date(table.updatedAt).getTime() : Date.now()),
+              assignedWaiterId: resolvedWaiterId,
+              assignedWaiterName: resolvedWaiterName,
+              assignedServer: resolvedWaiterName,
+              assignedServerId: resolvedWaiterId,
+              assignedServerName: resolvedWaiterName,
+              version: Math.max(
+                Number(table.updatedAt ? new Date(table.updatedAt).getTime() : 0),
+                Number(activeSession?.openedAt ? new Date(activeSession.openedAt).getTime() : 0),
+                Number(tableActiveOrders[0]?.createdAt ? new Date(tableActiveOrders[0].createdAt).getTime() : 0),
+                Number(tableActiveOrders[0]?.updatedAt ? new Date(tableActiveOrders[0].updatedAt).getTime() : 0),
+                Date.now() - 5000
+              ),
               updatedAt: table.updatedAt ? new Date(table.updatedAt).toISOString() : new Date().toISOString(),
-              occupiedSince: null,
-              activeOrderCount: 0,
-              activeItemCount: 0,
-              activeOrders: [],
-              activeOrderStatus: null,
-              paymentStatus: null,
-              session: { status: "CLOSED" },
-              activeSession: null,
-              lastOrderStatus: null,
-              lastPaymentStatus: null,
-              lastOrderNo: null,
-              lastOrderAt: null,
+              occupiedSince: activeSession?.openedAt || tableActiveOrders[0]?.createdAt || null,
+              activeOrderCount: tableActiveOrders.length,
+              activeItemCount,
+              activeOrders: tableActiveOrders,
+              activeOrderStatus,
+              paymentStatus: (activeOrderStatus === "DELIVERED" || activeOrderStatus === "PAYMENT_PENDING") ? "PENDING" : null,
+              session: activeSession ? {
+                id: activeSession.id,
+                tableId: activeSession.tableId,
+                status: activeSession.status,
+                guestCount: activeSession.guestCount,
+                waiterId: activeSession.waiterId,
+                waiterName: activeSession.waiterName,
+                subtotal: activeSession.subtotal,
+                total: activeSession.total,
+                openedAt: activeSession.openedAt,
+                occupancyAlertTriggeredAt: occState.occupancyAlertTriggeredAt,
+                occupancyAlertAcknowledgedAt: occState.occupancyAlertAcknowledgedAt,
+                occupancyAlertAcknowledgedBy: occState.occupancyAlertAcknowledgedBy,
+                occupancyAlertStatus: occState.occupancyAlertStatus,
+                occupancyAlertAction: occState.occupancyAlertAction,
+                occupancyAlertActionByUserId: occState.occupancyAlertActionByUserId,
+                occupancyAlertId: occState.occupancyAlertId,
+                occupancyAlertActive: occState.isAlertActive,
+                isLongOccupancy: occState.isLongOccupancy,
+                elapsedMinutes: occState.elapsedMinutes,
+              } : null,
+              activeSession: activeSession ? {
+                id: activeSession.id,
+                tableId: activeSession.tableId,
+                status: activeSession.status,
+                guestCount: activeSession.guestCount,
+                waiterId: activeSession.waiterId,
+                waiterName: activeSession.waiterName,
+                subtotal: activeSession.subtotal,
+                total: activeSession.total,
+                openedAt: activeSession.openedAt,
+                occupancyAlertTriggeredAt: occState.occupancyAlertTriggeredAt,
+                occupancyAlertAcknowledgedAt: occState.occupancyAlertAcknowledgedAt,
+                occupancyAlertAcknowledgedBy: occState.occupancyAlertAcknowledgedBy,
+                occupancyAlertStatus: occState.occupancyAlertStatus,
+                occupancyAlertAction: occState.occupancyAlertAction,
+                occupancyAlertActionByUserId: occState.occupancyAlertActionByUserId,
+                occupancyAlertId: occState.occupancyAlertId,
+                occupancyAlertActive: occState.isAlertActive,
+                isLongOccupancy: occState.isLongOccupancy,
+                elapsedMinutes: occState.elapsedMinutes,
+              } : null,
+              occupancyAlertActive: occState.isAlertActive,
+              isLongOccupancy: occState.isLongOccupancy,
+              occupancyAlertTriggeredAt: occState.occupancyAlertTriggeredAt,
+              occupancyAlertAcknowledgedAt: occState.occupancyAlertAcknowledgedAt,
+              occupancyAlertStatus: occState.occupancyAlertStatus,
+              occupancyAlertAction: occState.occupancyAlertAction,
+              occupancyAlertId: occState.occupancyAlertId,
+              total: tableActiveOrders.reduce((sum, o) => sum + Number(o.total || 0), 0) || Number(activeSession?.total || 0),
+              payableAmount: tableActiveOrders.reduce((sum, o) => sum + Number(o.total || 0), 0) || Number(activeSession?.total || 0),
+              lastOrderStatus: latestOrder?.status || null,
+              lastPaymentStatus: latestOrder?.paymentStatus || null,
+              lastOrderNo: latestOrder?.orderNo || null,
+              lastOrderAt: latestOrder?.updatedAt || latestOrder?.createdAt || null,
             };
-          }
-
-          const resolvedWaiterId = activeSession?.waiterId || table.assignedWaiterId || null;
-          const resolvedWaiterName = activeSession?.waiterName || table.assignedWaiterName || null;
-          const occState = computeSessionOccupancyState(activeSession);
-
-          return {
-            id: table.id,
-            tableNo: table.tableNo,
-            status: canonicalStatus,
-            cleaningStatus: table.cleaningStatus || "CLEAN",
-            isOccupied: true,
-            isReserved: false,
-            isBlocked: false,
-            blockReason: null,
-            blockedAt: null,
-            blockedByName: null,
-            activeReservation: null,
-            upcomingReservation: upcomingRes ? {
-              id: upcomingRes.id,
-              reservationNo: upcomingRes.reservationNo,
-              startTime: upcomingRes.startTime,
-              endTime: upcomingRes.endTime,
-              customerName: upcomingRes.customerName,
-              guestCount: upcomingRes.guestCount,
-              status: upcomingRes.status,
-            } : null,
-            assignedWaiterId: resolvedWaiterId,
-            assignedWaiterName: resolvedWaiterName,
-            assignedServer: resolvedWaiterName,
-            assignedServerId: resolvedWaiterId,
-            assignedServerName: resolvedWaiterName,
-            version: Math.max(
-              Number(table.updatedAt ? new Date(table.updatedAt).getTime() : 0),
-              Number(activeSession?.openedAt ? new Date(activeSession.openedAt).getTime() : 0),
-              Number(tableActiveOrders[0]?.createdAt ? new Date(tableActiveOrders[0].createdAt).getTime() : 0),
-              Number(tableActiveOrders[0]?.updatedAt ? new Date(tableActiveOrders[0].updatedAt).getTime() : 0),
-              Date.now() - 5000
-            ),
-            updatedAt: table.updatedAt ? new Date(table.updatedAt).toISOString() : new Date().toISOString(),
-            occupiedSince: activeSession?.openedAt || tableActiveOrders[0]?.createdAt || null,
-            activeOrderCount: tableActiveOrders.length,
-            activeItemCount,
-            activeOrders: tableActiveOrders,
-            activeOrderStatus,
-            paymentStatus: (activeOrderStatus === "DELIVERED" || activeOrderStatus === "PAYMENT_PENDING") ? "PENDING" : null,
-            session: activeSession ? {
-              id: activeSession.id,
-              tableId: activeSession.tableId,
-              status: activeSession.status,
-              guestCount: activeSession.guestCount,
-              waiterId: activeSession.waiterId,
-              waiterName: activeSession.waiterName,
-              subtotal: activeSession.subtotal,
-              total: activeSession.total,
-              openedAt: activeSession.openedAt,
-              occupancyAlertTriggeredAt: occState.occupancyAlertTriggeredAt,
-              occupancyAlertAcknowledgedAt: occState.occupancyAlertAcknowledgedAt,
-              occupancyAlertAcknowledgedBy: occState.occupancyAlertAcknowledgedBy,
-              occupancyAlertStatus: occState.occupancyAlertStatus,
-              occupancyAlertAction: occState.occupancyAlertAction,
-              occupancyAlertActionByUserId: occState.occupancyAlertActionByUserId,
-              occupancyAlertId: occState.occupancyAlertId,
-              occupancyAlertActive: occState.isAlertActive,
-              isLongOccupancy: occState.isLongOccupancy,
-              elapsedMinutes: occState.elapsedMinutes,
-            } : null,
-            activeSession: activeSession ? {
-              id: activeSession.id,
-              tableId: activeSession.tableId,
-              status: activeSession.status,
-              guestCount: activeSession.guestCount,
-              waiterId: activeSession.waiterId,
-              waiterName: activeSession.waiterName,
-              subtotal: activeSession.subtotal,
-              total: activeSession.total,
-              openedAt: activeSession.openedAt,
-              occupancyAlertTriggeredAt: occState.occupancyAlertTriggeredAt,
-              occupancyAlertAcknowledgedAt: occState.occupancyAlertAcknowledgedAt,
-              occupancyAlertAcknowledgedBy: occState.occupancyAlertAcknowledgedBy,
-              occupancyAlertStatus: occState.occupancyAlertStatus,
-              occupancyAlertAction: occState.occupancyAlertAction,
-              occupancyAlertActionByUserId: occState.occupancyAlertActionByUserId,
-              occupancyAlertId: occState.occupancyAlertId,
-              occupancyAlertActive: occState.isAlertActive,
-              isLongOccupancy: occState.isLongOccupancy,
-              elapsedMinutes: occState.elapsedMinutes,
-            } : null,
-            occupancyAlertActive: occState.isAlertActive,
-            isLongOccupancy: occState.isLongOccupancy,
-            occupancyAlertTriggeredAt: occState.occupancyAlertTriggeredAt,
-            occupancyAlertAcknowledgedAt: occState.occupancyAlertAcknowledgedAt,
-            occupancyAlertStatus: occState.occupancyAlertStatus,
-            occupancyAlertAction: occState.occupancyAlertAction,
-            occupancyAlertId: occState.occupancyAlertId,
-            total: tableActiveOrders.reduce((sum, o) => sum + Number(o.total || 0), 0) || Number(activeSession?.total || 0),
-            payableAmount: tableActiveOrders.reduce((sum, o) => sum + Number(o.total || 0), 0) || Number(activeSession?.total || 0),
-            lastOrderStatus: latestOrder?.status || null,
-            lastPaymentStatus: latestOrder?.paymentStatus || null,
-            lastOrderNo: latestOrder?.orderNo || null,
-            lastOrderAt: latestOrder?.updatedAt || latestOrder?.createdAt || null,
-          };
-        })(),
-      };
+          })(),
+        };
       });
     } catch (err) {
       console.log(err);
@@ -1532,7 +1540,7 @@ export default async function ownerRoutes(app, deps = {}) {
           performedByUserRole: req.user?.role || "OWNER",
           details: { blockReason: updated.blockReason },
         },
-      }).catch(() => {});
+      }).catch(() => { });
 
       if (realtime?.io) {
         realtime.io.to(`restaurant_${restaurantId}`).emit("table:updated", { restaurantId, tableId });
@@ -1585,7 +1593,7 @@ export default async function ownerRoutes(app, deps = {}) {
           performedByName: req.user?.name || req.user?.userName || "Staff",
           performedByUserRole: req.user?.role || "OWNER",
         },
-      }).catch(() => {});
+      }).catch(() => { });
 
       if (realtime?.io) {
         realtime.io.to(`restaurant_${restaurantId}`).emit("table:updated", { restaurantId, tableId });
@@ -1673,8 +1681,10 @@ export default async function ownerRoutes(app, deps = {}) {
         });
       }
 
-      // Execute session closure, order updates, waiter unassignment, cleaning task completion, and audit log atomically in a transaction
+      // Execute session closure, waiter unassignment, cleaning task completion, and audit log atomically in a transaction
       // STRICT CANONICAL ISOLATION: Never use fuzzy tableNo aliasing. All mutations are keyed strictly to table.id.
+      // BILLING & KITCHEN INTEGRITY: Never mark unpaid orders as PAID or unfinished kitchen orders/items as DELIVERED.
+      let closedSessionIds = [];
       const updatedTable = await prisma.$transaction(async (tx) => {
         // Find all active sessions for this table strictly by table.id
         const sessionsToClose = await tx.tableSession.findMany({
@@ -1687,6 +1697,7 @@ export default async function ownerRoutes(app, deps = {}) {
         });
 
         const activeSessionIds = sessionsToClose.map((s) => s.id);
+        closedSessionIds = activeSessionIds;
 
         // Always close active table sessions strictly matching tableId
         await tx.tableSession.updateMany({
@@ -1700,20 +1711,6 @@ export default async function ownerRoutes(app, deps = {}) {
             closedAt: new Date(),
           },
         });
-
-        // Mark open prep/active orders for this table as DELIVERED strictly by active session IDs
-        if (activeSessionIds.length > 0) {
-          await tx.order.updateMany({
-            where: {
-              restaurantId: effectiveRid,
-              tableSessionId: { in: activeSessionIds },
-              status: { in: ["PLACED", "ACCEPTED", "PREPARING", "READY", "OPEN", "BILLING"] },
-            },
-            data: {
-              status: "DELIVERED",
-            },
-          });
-        }
 
         // Freeing a table resets it to CLEAN and AVAILABLE, and clears the assigned server
         // unless explicitly requested to preserve it via clearWaiter: false
@@ -1741,7 +1738,7 @@ export default async function ownerRoutes(app, deps = {}) {
               isCompleted: true,
               completedAt: new Date(),
             },
-          }).catch(() => {});
+          }).catch(() => { });
         }
 
         // Record Audit Log in TableOperationLog
@@ -1780,7 +1777,7 @@ export default async function ownerRoutes(app, deps = {}) {
           sessionIds: [activeSession.id],
           actorUserId: performedByUserId ? Number(performedByUserId) : (req.user?.id || null),
           actorName: performedByName || req.user?.name || req.user?.email || "Owner",
-        }).catch(() => {});
+        }).catch(() => { });
       }
 
       if (realtime?.io || realtime?.staff) {
@@ -1844,10 +1841,42 @@ export default async function ownerRoutes(app, deps = {}) {
         }
       }
 
+      const sessionIdsToInspect = closedSessionIds.length > 0
+        ? closedSessionIds
+        : (activeSession?.id ? [activeSession.id] : []);
+
+      let unfinishedKitchenItems = [];
+      let unfinishedNotification = null;
+      if (sessionIdsToInspect.length > 0) {
+        unfinishedKitchenItems = await detectUnfinishedKitchenItemsForSessions({
+          prisma,
+          restaurantId: effectiveRid,
+          sessionIds: sessionIdsToInspect,
+          tableId: table.id,
+          tableNo: table.tableNo,
+        });
+
+        if (unfinishedKitchenItems.length > 0) {
+          unfinishedNotification = await notifyOwnerOfUnfinishedKitchenItems({
+            prisma,
+            realtime,
+            restaurantId: effectiveRid,
+            table,
+            sessionIds: sessionIdsToInspect,
+            unfinishedItems: unfinishedKitchenItems,
+            releasedBy: performedByName || req.user?.name || req.user?.email || (performedByUserRole === "OWNER" ? "Owner" : "Server"),
+          });
+        }
+      }
+
       return reply.send({
         success: true,
         message: `Table ${table.tableNo} cleared and marked free!`,
         table: updatedTable,
+        unfinishedKitchenItemsCount: unfinishedKitchenItems.length,
+        unfinishedKitchenItems,
+        ownerNotified: Boolean(unfinishedNotification || unfinishedKitchenItems.length > 0),
+        unfinishedNotificationId: unfinishedNotification?.id || null,
       });
     } catch (err) {
       console.error("Error clearing table:", err);
@@ -1856,6 +1885,76 @@ export default async function ownerRoutes(app, deps = {}) {
   };
   app.post("/owner/:restaurantId/tables/:tableId/clear", handleClearTable);
   app.post("/api/owner/:restaurantId/tables/:tableId/clear", handleClearTable);
+
+  const handleResolveUnfinishedKitchenItems = async (req, reply) => {
+    try {
+      const actor = await requireOwnerManagementActor(req, reply);
+      if (!actor) return;
+
+      const restaurantId = Number(req.params.restaurantId);
+      const { notificationId = null, itemIds = [], action, reason = null } = req.body || {};
+
+      const result = await resolveUnfinishedKitchenItems({
+        prisma,
+        realtime,
+        restaurantId,
+        notificationId,
+        itemIds,
+        action,
+        reason,
+        actor,
+      });
+      return reply.send(result);
+    } catch (err) {
+      if (err?.status === 400 || err?.status === 403 || err?.status === 404) {
+        return reply.code(err.status).send({ success: false, code: err.code, message: err.message });
+      }
+      return reply.code(500).send({ success: false, message: err.message || "Failed to resolve unfinished kitchen items" });
+    }
+  };
+  app.post("/owner/:restaurantId/kitchen/unfinished-items/resolve", handleResolveUnfinishedKitchenItems);
+  app.post("/api/owner/:restaurantId/kitchen/unfinished-items/resolve", handleResolveUnfinishedKitchenItems);
+
+  const handleStaleKotAudit = async (req, reply) => {
+    try {
+      const actor = await requireOwnerManagementActor(req, reply);
+      if (!actor) return;
+      const restaurantId = Number(req.params.restaurantId);
+      const audit = await auditStaleKots({ prisma, restaurantId });
+      return reply.send(audit);
+    } catch (err) {
+      return reply.code(500).send({ success: false, message: err.message || "Failed to audit stale KOTs" });
+    }
+  };
+  app.get("/owner/:restaurantId/kitchen/stale-audit", handleStaleKotAudit);
+  app.get("/api/owner/:restaurantId/kitchen/stale-audit", handleStaleKotAudit);
+
+  const handleStaleKotReconcile = async (req, reply) => {
+    try {
+      const actor = await requireOwnerManagementActor(req, reply);
+      if (!actor) return;
+      const restaurantId = Number(req.params.restaurantId);
+      const { kotIds = [], action = "CANCEL_STALE", confirm = false, reason } = req.body || {};
+      const result = await reconcileStaleKots({
+        prisma,
+        realtime,
+        restaurantId,
+        kotIds,
+        action,
+        confirm,
+        reason,
+        actor,
+      });
+      return reply.send(result);
+    } catch (err) {
+      if (err?.status === 400 || err?.status === 403 || err?.status === 404) {
+        return reply.code(err.status).send({ success: false, code: err.code, message: err.message });
+      }
+      return reply.code(500).send({ success: false, message: err.message || "Failed to reconcile stale KOTs" });
+    }
+  };
+  app.post("/owner/:restaurantId/kitchen/stale-reconcile", handleStaleKotReconcile);
+  app.post("/api/owner/:restaurantId/kitchen/stale-reconcile", handleStaleKotReconcile);
 
   const handleAcknowledgeOccupancyAlert = async (req, reply) => {
     try {
@@ -2327,9 +2426,9 @@ export default async function ownerRoutes(app, deps = {}) {
 
       // Current Period Aggregations
       const statusKeys = ["PLACED", "ACCEPTED", "PREPARING", "READY", "DELIVERED", "CANCELLED"];
-      const activeStatuses = ["PLACED", "ACCEPTED", "PREPARING", "READY"];
+      const activeStatuses = ["PLACED", "ACCEPTED", "PREPARING", "READY", "PARTIALLY_DELIVERED"];
       const statusCounts = statusKeys.reduce((acc, key) => ({ ...acc, [key]: 0 }), {});
-      
+
       const sourceCounts = { QR: 0, WAITER: 0, POS: 0, MANUAL: 0 };
       const typeCounts = { DINE_IN: 0, TAKEAWAY: 0, DELIVERY: 0 };
       const paymentMethodCounts = { UPI: 0, CASH: 0, CARD: 0, ONLINE: 0, WALLET: 0, OTHER: 0 };
@@ -2386,7 +2485,7 @@ export default async function ownerRoutes(app, deps = {}) {
       for (const order of orders) {
         const orderStatus = String(order.status || "PLACED").toUpperCase();
         statusCounts[orderStatus] = (statusCounts[orderStatus] || 0) + 1;
-        
+
         const orderTotal = Number(order.total || 0);
         const orderSubtotal = Number(order.subtotal || 0);
         const discountVal = Number(order.discountAmount || 0);
@@ -2720,19 +2819,19 @@ export default async function ownerRoutes(app, deps = {}) {
 
       const timeseries = (rangeRaw === "today" || rangeRaw === "24h" || rangeRaw === "yesterday")
         ? hourlyWaveform.map((h) => ({
-            ts: h.hour,
-            label: h.label,
-            orders: h.orders,
-            revenue: h.revenue,
-            customers: h.orders > 0 ? Math.max(1, Math.round(h.orders * 0.8)) : 0,
-          }))
+          ts: h.hour,
+          label: h.label,
+          orders: h.orders,
+          revenue: h.revenue,
+          customers: h.orders > 0 ? Math.max(1, Math.round(h.orders * 0.8)) : 0,
+        }))
         : Array.from(dailyMap.values()).map((d) => ({
-            ts: d.ts,
-            label: d.label,
-            orders: d.orders,
-            revenue: d.revenue,
-            customers: d.customers.size || (d.orders > 0 ? Math.max(1, Math.round(d.orders * 0.8)) : 0),
-          }));
+          ts: d.ts,
+          label: d.label,
+          orders: d.orders,
+          revenue: d.revenue,
+          customers: d.customers.size || (d.orders > 0 ? Math.max(1, Math.round(d.orders * 0.8)) : 0),
+        }));
 
       return {
         generatedAt: now.toISOString(),
@@ -3054,7 +3153,7 @@ export default async function ownerRoutes(app, deps = {}) {
         await prisma.$executeRawUnsafe(
           `ALTER TABLE "restaurants" ADD COLUMN IF NOT EXISTS "tobacco_approved" BOOLEAN DEFAULT false;`
         ).catch(() => prisma.$executeRawUnsafe(`ALTER TABLE "Restaurant" ADD COLUMN IF NOT EXISTS "tobacco_approved" BOOLEAN DEFAULT false;`));
-      } catch {}
+      } catch { }
 
       let restaurant = null;
       try {
@@ -4221,7 +4320,7 @@ export default async function ownerRoutes(app, deps = {}) {
   app.post("/api/owner/:restaurantId/orders/:orderId/cancel", handleCancelOwnerOrder);
 
   const fetchAuthoritativeTableOrders = async ({ prisma, restaurantId, tableParam, requestedTableId }) => {
-    const activeStatuses = ["PLACED", "ACCEPTED", "PREPARING", "READY"];
+    const activeStatuses = ["PLACED", "ACCEPTED", "PREPARING", "READY", "PARTIALLY_DELIVERED"];
     const rawParam = String(tableParam || "").trim();
 
     let diningTable = null;
@@ -4553,9 +4652,9 @@ export default async function ownerRoutes(app, deps = {}) {
       });
       const restaurant = dbRestaurant
         ? {
-            ...dbRestaurant,
-            address: [dbRestaurant.addressLine1, dbRestaurant.city].filter(Boolean).join(", "),
-          }
+          ...dbRestaurant,
+          address: [dbRestaurant.addressLine1, dbRestaurant.city].filter(Boolean).join(", "),
+        }
         : null;
 
       return reply.send({
@@ -4704,7 +4803,7 @@ export default async function ownerRoutes(app, deps = {}) {
           collectedByName: actorName,
           collectedAt: collectedAt.toISOString(),
         },
-      }).catch(() => {});
+      }).catch(() => { });
 
       realtime?.emitOrderUpdated?.(updatedOrder);
       const io = realtime?.io || req.server?.io;
@@ -4942,8 +5041,8 @@ export default async function ownerRoutes(app, deps = {}) {
       const actorInfo = req.staffActor
         ? { userId: req.staffActor.userId, userName: req.staffActor.name || req.staffActor.email, role: req.staffActor.role }
         : req.user
-        ? { userId: req.user.id, userName: req.user.name || req.user.email, role: req.user.role }
-        : null;
+          ? { userId: req.user.id, userName: req.user.name || req.user.email, role: req.user.role }
+          : null;
       const result = await assignWaiterToTable({
         prisma,
         restaurantId,
@@ -4969,8 +5068,8 @@ export default async function ownerRoutes(app, deps = {}) {
       const actorInfo = req.staffActor
         ? { userId: req.staffActor.userId, userName: req.staffActor.name || req.staffActor.email, role: req.staffActor.role }
         : req.user
-        ? { userId: req.user.id, userName: req.user.name || req.user.email, role: req.user.role }
-        : null;
+          ? { userId: req.user.id, userName: req.user.name || req.user.email, role: req.user.role }
+          : null;
       const result = await assignWaiterToTable({
         prisma,
         restaurantId,
@@ -4996,8 +5095,8 @@ export default async function ownerRoutes(app, deps = {}) {
       const actorInfo = req.staffActor
         ? { userId: req.staffActor.userId, userName: req.staffActor.name || req.staffActor.email, role: req.staffActor.role }
         : req.user
-        ? { userId: req.user.id, userName: req.user.name || req.user.email, role: req.user.role }
-        : null;
+          ? { userId: req.user.id, userName: req.user.name || req.user.email, role: req.user.role }
+          : null;
       const result = await unassignWaiterFromTable({
         prisma,
         restaurantId,

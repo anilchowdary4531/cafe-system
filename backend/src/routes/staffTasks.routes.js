@@ -1261,6 +1261,8 @@ export default async function staffTaskRoutes(app, deps = {}) {
           if (updatedOrder) {
             staff.to(`restaurant_${rid}`).emit("order:updated", updatedOrder);
             staff.to(`restaurant:${rid}`).emit("order:updated", updatedOrder);
+            staff.to(`restaurant_${rid}`).emit("order:status_updated", updatedOrder);
+            staff.to(`restaurant:${rid}`).emit("order:status_updated", updatedOrder);
             staff.to(`restaurant_${rid}`).emit("order.status.updated", { orderId: updatedOrder.id, status: updatedOrder.status, order: updatedOrder });
             staff.to(`restaurant:${rid}`).emit("order.status.updated", { orderId: updatedOrder.id, status: updatedOrder.status, order: updatedOrder });
           }
@@ -1288,11 +1290,15 @@ export default async function staffTaskRoutes(app, deps = {}) {
           if (updatedOrder) {
             io.to(`restaurant_${rid}`).emit("order:updated", updatedOrder);
             io.to(`restaurant:${rid}`).emit("order:updated", updatedOrder);
+            io.to(`restaurant_${rid}`).emit("order:status_updated", updatedOrder);
+            io.to(`restaurant:${rid}`).emit("order:status_updated", updatedOrder);
             io.to(`restaurant_${rid}`).emit("order.status.updated", { orderId: updatedOrder.id, status: updatedOrder.status, order: updatedOrder });
             io.to(`restaurant:${rid}`).emit("order.status.updated", { orderId: updatedOrder.id, status: updatedOrder.status, order: updatedOrder });
             if (updatedOrder.customerId) {
               io.to(`customer_${updatedOrder.customerId}`).emit("order:updated", updatedOrder);
               io.to(`customer:${updatedOrder.customerId}`).emit("order:updated", updatedOrder);
+              io.to(`customer_${updatedOrder.customerId}`).emit("order:status_updated", updatedOrder);
+              io.to(`customer:${updatedOrder.customerId}`).emit("order:status_updated", updatedOrder);
               io.to(`customer_${updatedOrder.customerId}`).emit("order.status.updated", { orderId: updatedOrder.id, status: updatedOrder.status, order: updatedOrder });
               io.to(`customer:${updatedOrder.customerId}`).emit("order.status.updated", { orderId: updatedOrder.id, status: updatedOrder.status, order: updatedOrder });
             }

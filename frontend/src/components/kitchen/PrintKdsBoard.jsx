@@ -478,7 +478,10 @@ export default function PrintKdsBoard({
                         const style = STAGE_STYLES[stage] || STAGE_STYLES.NEW;
                         const printState = resolvePrintState(kot);
                         const elapsed = formatElapsedTime(kot.createdAt, nowMs);
-                        const items = Array.isArray(kot.items) ? kot.items : [];
+                        const rawItems = Array.isArray(kot.items) ? kot.items : [];
+                        const items = stage === "ARCHIVED"
+                          ? rawItems
+                          : rawItems.filter((it) => String(it?.status || "").toUpperCase() !== "CANCELLED");
                         const isRecent = recentKotIds.includes(Number(kot.id));
 
                         return (
@@ -554,23 +557,57 @@ export default function PrintKdsBoard({
                               {items.map((item, idx) => {
                                 const qty = item.qty ?? item.quantity ?? 1;
                                 const name = item.itemName || item.name || "Item";
+                                const itemStatus = String(item.status || "PENDING").toUpperCase();
+                                const isItemBusy = Boolean(actionInProgress[`item_${item.id}`]);
+                                const canMarkItemReady =
+                                  Boolean(onUpdateKotItemStatus && item.id && stage !== "ARCHIVED") &&
+                                  ["PENDING", "ACCEPTED", "PREPARING"].includes(itemStatus);
+                                const isItemReady = itemStatus === "READY" || itemStatus === "OUT_FOR_SERVICE";
+                                const isItemDelivered = itemStatus === "SERVED" || itemStatus === "DELIVERED";
                                 const modifiers = extractItemModifiers(
                                   item.selectedModifiers || item.modifiers
                                 );
                                 return (
                                   <li key={item.id || idx} className="text-xs">
-                                    <div className="flex items-baseline gap-2">
-                                      <span className="font-black text-orange-600 tabular-nums shrink-0">
-                                        {qty}x
-                                      </span>
-                                      <span className="font-bold text-[#1F2937] break-words">
-                                        {name}
-                                      </span>
-                                      {item.variantName && (
-                                        <span className="text-[11px] text-[#6B7280]">
-                                          ({item.variantName})
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-baseline gap-2 min-w-0">
+                                        <span className="font-black text-orange-600 tabular-nums shrink-0">
+                                          {qty}x
                                         </span>
-                                      )}
+                                        <span className="font-bold text-[#1F2937] break-words">
+                                          {name}
+                                        </span>
+                                        {item.variantName && (
+                                          <span className="text-[11px] text-[#6B7280]">
+                                            ({item.variantName})
+                                          </span>
+                                        )}
+                                      </div>
+                                      {canMarkItemReady ? (
+                                        <button
+                                          type="button"
+                                          data-testid={`kds-item-mark-ready-${item.id}`}
+                                          disabled={isItemBusy}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            onUpdateKotItemStatus(kot, item, "READY");
+                                          }}
+                                          className="px-2 py-0.5 rounded-md bg-[#429B50] hover:bg-emerald-700 text-white text-[10px] font-black uppercase shrink-0 transition cursor-pointer disabled:opacity-50"
+                                        >
+                                          {isItemBusy ? "Saving..." : "Mark Ready"}
+                                        </button>
+                                      ) : isItemReady ? (
+                                        <span
+                                          data-testid={`kds-item-ready-badge-${item.id}`}
+                                          className="px-2 py-0.5 rounded-md bg-emerald-50 text-[#429B50] border border-emerald-200 text-[10px] font-black uppercase shrink-0"
+                                        >
+                                          Ready
+                                        </span>
+                                      ) : isItemDelivered ? (
+                                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[#6B7280] border border-slate-200 text-[10px] font-bold uppercase shrink-0">
+                                          Delivered
+                                        </span>
+                                      ) : null}
                                     </div>
                                     {(modifiers.length > 0 || item.notes) && (
                                       <div className="pl-6 mt-0.5 space-y-0.5">
@@ -642,7 +679,10 @@ function TicketDetailModal({
   const orderType = formatOrderType(kot);
   const orderNo = kot.order?.orderNo || kot.orderNo || `#${kot.orderId || kot.id}`;
   const elapsed = formatElapsedTime(kot.createdAt, nowMs);
-  const items = Array.isArray(kot.items) ? kot.items : [];
+  const rawItems = Array.isArray(kot.items) ? kot.items : [];
+  const items = stage === "ARCHIVED"
+    ? rawItems
+    : rawItems.filter((it) => String(it?.status || "").toUpperCase() !== "CANCELLED");
   const isUpdating = Boolean(actionInProgress[`kot_status_${kot.id}`]);
   const isReprinting = Boolean(actionInProgress[`reprint_${kot.id}`]);
 
@@ -774,23 +814,23 @@ function TicketDetailModal({
                   )}
                 </div>
 
-                {onUpdateKotItemStatus && item.id && stage !== "ARCHIVED" && (itemStatus === "PREPARING" || itemStatus === "READY") && (
+                {onUpdateKotItemStatus && item.id && stage !== "ARCHIVED" && ["PENDING", "ACCEPTED", "PREPARING", "READY"].includes(itemStatus) && (
                   <button
                     type="button"
-                    disabled={isItemBusy}
+                    data-testid={`kds-modal-item-ready-${item.id}`}
+                    disabled={isItemBusy || itemStatus === "READY"}
                     onClick={() => {
-                      const nextItemStatus = itemStatus === "PREPARING" ? "READY" : null;
-                      if (nextItemStatus) {
-                        onUpdateKotItemStatus(kot, item, nextItemStatus);
+                      if (itemStatus !== "READY") {
+                        onUpdateKotItemStatus(kot, item, "READY");
                       }
                     }}
-                    className={`px-2 py-1 rounded-md text-[10px] font-black uppercase shrink-0 transition ${
+                    className={`px-2.5 py-1 rounded-md text-[10px] font-black uppercase shrink-0 transition ${
                       itemStatus === "READY"
                         ? "bg-emerald-50 text-[#429B50] border border-emerald-200 cursor-default"
-                        : "bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 cursor-pointer"
+                        : "bg-[#429B50] hover:bg-emerald-700 text-white cursor-pointer disabled:opacity-50"
                     }`}
                   >
-                    {itemStatus === "READY" ? "Done" : "Cooking • Tap Done"}
+                    {itemStatus === "READY" ? "Ready" : isItemBusy ? "Saving..." : "Mark Ready"}
                   </button>
                 )}
               </div>

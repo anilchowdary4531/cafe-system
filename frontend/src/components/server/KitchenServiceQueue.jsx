@@ -49,6 +49,8 @@ export default function KitchenServiceQueue({
   onTabChange = null,
   deliveredDateFilter: controlledDeliveredFilter = null,
   onDeliveredDateFilterChange = null,
+  realtimeRemovedItemIds = null,
+  realtimeItemStatusOverrides = null,
 }) {
   const [internalTab, setInternalTab] = useState("READY");
   const activeTab = controlledTab || internalTab;
@@ -93,18 +95,119 @@ export default function KitchenServiceQueue({
   };
 
   const lists = useMemo(() => {
+    const removedSet =
+      realtimeRemovedItemIds instanceof Set
+        ? realtimeRemovedItemIds
+        : Array.isArray(realtimeRemovedItemIds)
+          ? new Set(realtimeRemovedItemIds.map(Number))
+          : null;
+    const overrides = realtimeItemStatusOverrides && typeof realtimeItemStatusOverrides === "object"
+      ? realtimeItemStatusOverrides
+      : {};
+
+    const applyRealtimeOverride = (it) => {
+      if (!it) return it;
+      const itemId = Number(it.kotItemId || it.id);
+      if (!itemId) return it;
+      const ov = overrides[itemId];
+      if (!ov) return it;
+      return {
+        ...it,
+        status: ov.status || it.status,
+        kitchenStatus: ov.status || it.kitchenStatus,
+        deliveryStatus: ov.deliveryStatus || it.deliveryStatus,
+      };
+    };
+
+    const notRemoved = (it) => {
+      if (!removedSet) return true;
+      const itemId = Number(it?.kotItemId || it?.id);
+      return !itemId || !removedSet.has(itemId);
+    };
+
+    const allFromQueueRaw = Array.isArray(serviceQueueData?.allItems) ? serviceQueueData.allItems : null;
+    const allFromQueueOverridden = allFromQueueRaw ? allFromQueueRaw.map(applyRealtimeOverride) : null;
+    const nonReadyIdsInQueue = new Set(
+      (allFromQueueOverridden || [])
+        .filter((it) => {
+          const st = String(it?.status || "").toUpperCase();
+          return ["SERVED", "DELIVERED", "OUT_FOR_SERVICE", "CANCELLED"].includes(st);
+        })
+        .map((it) => Number(it.kotItemId || it.id))
+        .filter(Boolean)
+    );
+
     const readyFromQueue = Array.isArray(serviceQueueData?.readyItems)
-      ? serviceQueueData.readyItems.filter(isItemReadyToServe)
-      : null;
-    const readyFallbackFiltered = (readyItemsFallback || []).filter(isItemReadyToServe);
-    const readyItems = readyFromQueue && readyFromQueue.length > 0 ? readyFromQueue : readyFallbackFiltered;
-    const outForServiceItems = Array.isArray(serviceQueueData?.outForServiceItems) ? serviceQueueData.outForServiceItems : [];
+      ? serviceQueueData.readyItems.map(applyRealtimeOverride).filter((it) => notRemoved(it) && isItemReadyToServe(it))
+      : [];
+    const readyFromAllOverridden = (allFromQueueOverridden || [])
+      .filter((it) => notRemoved(it) && isItemReadyToServe(it));
+    const readyFallbackFiltered = (readyItemsFallback || [])
+      .map(applyRealtimeOverride)
+      .filter((it) => {
+        const itemId = Number(it?.kotItemId || it?.id);
+        if (itemId && nonReadyIdsInQueue.has(itemId)) return false;
+        return notRemoved(it) && isItemReadyToServe(it);
+      });
+
+    const mergedReadyMap = new Map();
+    readyFromQueue.forEach((it) => {
+      const itemId = Number(it.kotItemId || it.id);
+      const k = itemId ? `id-${itemId}` : `${it.kotId || ""}-${it.itemName || it.name || ""}`;
+      mergedReadyMap.set(k, it);
+    });
+    readyFromAllOverridden.forEach((it) => {
+      const itemId = Number(it.kotItemId || it.id);
+      const k = itemId ? `id-${itemId}` : `${it.kotId || ""}-${it.itemName || it.name || ""}`;
+      if (!mergedReadyMap.has(k)) {
+        mergedReadyMap.set(k, it);
+      }
+    });
+    readyFallbackFiltered.forEach((it) => {
+      const itemId = Number(it.kotItemId || it.id);
+      const k = itemId ? `id-${itemId}` : `${it.kotId || ""}-${it.itemName || it.name || ""}`;
+      if (!mergedReadyMap.has(k)) {
+        mergedReadyMap.set(k, it);
+      }
+    });
+    const readyItems = Array.from(mergedReadyMap.values());
+
+    const outForServiceItems = (Array.isArray(serviceQueueData?.outForServiceItems) ? serviceQueueData.outForServiceItems : [])
+      .map(applyRealtimeOverride)
+      .filter((it) => String(it?.status || "").toUpperCase() === "OUT_FOR_SERVICE" && notRemoved(it));
+
     const rawDeliveredItems = Array.isArray(serviceQueueData?.recentlyDeliveredItems) ? serviceQueueData.recentlyDeliveredItems : [];
-    const recentlyDeliveredItems = rawDeliveredItems.filter((it) =>
+    const extraDeliveredFromOverrides = (allFromQueueOverridden || []).filter((it) => {
+      const st = String(it?.status || "").toUpperCase();
+      return st === "SERVED" || st === "DELIVERED";
+    });
+    const deliveredMap = new Map();
+    rawDeliveredItems.forEach((it) => {
+      const itemId = Number(it.kotItemId || it.id);
+      deliveredMap.set(itemId ? `id-${itemId}` : `${it.kotId || ""}-${it.itemName || ""}`, it);
+    });
+    extraDeliveredFromOverrides.forEach((it) => {
+      const itemId = Number(it.kotItemId || it.id);
+      const k = itemId ? `id-${itemId}` : `${it.kotId || ""}-${it.itemName || ""}`;
+      if (!deliveredMap.has(k)) {
+        deliveredMap.set(k, { ...it, deliveredAt: it.deliveredAt || new Date().toISOString() });
+      }
+    });
+    const recentlyDeliveredItems = Array.from(deliveredMap.values()).filter((it) =>
       matchesDeliveredDateFilter(it, deliveredDateFilter, timezone)
     );
-    const allFromQueue = Array.isArray(serviceQueueData?.allItems) ? serviceQueueData.allItems : null;
-    const allItems = allFromQueue && allFromQueue.length > 0 ? allFromQueue : readyItems;
+
+    const allMap = new Map();
+    (allFromQueueOverridden || []).forEach((it) => {
+      const itemId = Number(it.kotItemId || it.id);
+      allMap.set(itemId ? `id-${itemId}` : `${it.kotId || ""}-${it.itemName || ""}`, it);
+    });
+    readyItems.forEach((it) => {
+      const itemId = Number(it.kotItemId || it.id);
+      const k = itemId ? `id-${itemId}` : `${it.kotId || ""}-${it.itemName || ""}`;
+      if (!allMap.has(k)) allMap.set(k, it);
+    });
+    const allItems = Array.from(allMap.values());
 
     return {
       READY: readyItems,
@@ -112,7 +215,7 @@ export default function KitchenServiceQueue({
       DELIVERED: recentlyDeliveredItems,
       ALL: allItems,
     };
-  }, [serviceQueueData, readyItemsFallback, deliveredDateFilter, timezone]);
+  }, [serviceQueueData, readyItemsFallback, deliveredDateFilter, timezone, realtimeRemovedItemIds, realtimeItemStatusOverrides]);
 
   const summaryCounts = useMemo(() => {
     const activeItems = (lists.ALL || []).filter(
@@ -126,21 +229,25 @@ export default function KitchenServiceQueue({
         .map((it) => it.tableId || (it.tableNo && it.tableNo !== "N/A" ? it.tableNo : null))
         .filter(Boolean)
     );
+    const hasAuthoritativeAllItems = Array.isArray(serviceQueueData?.allItems);
     return {
-      activeOrderCount:
-        typeof serviceQueueData?.counts?.activeOrderCount === "number"
+      activeOrderCount: hasAuthoritativeAllItems
+        ? activeOrderKeys.size
+        : typeof serviceQueueData?.counts?.activeOrderCount === "number"
           ? serviceQueueData.counts.activeOrderCount
           : activeOrderKeys.size,
-      activeItemCount:
-        typeof serviceQueueData?.counts?.activeItemCount === "number"
+      activeItemCount: hasAuthoritativeAllItems
+        ? activeItems.length
+        : typeof serviceQueueData?.counts?.activeItemCount === "number"
           ? serviceQueueData.counts.activeItemCount
           : activeItems.length,
-      activeTableCount:
-        typeof serviceQueueData?.counts?.activeTableCount === "number"
+      activeTableCount: hasAuthoritativeAllItems
+        ? activeTables.size
+        : typeof serviceQueueData?.counts?.activeTableCount === "number"
           ? serviceQueueData.counts.activeTableCount
           : activeTables.size,
     };
-  }, [lists.ALL, serviceQueueData?.counts]);
+  }, [lists.ALL, serviceQueueData?.allItems, serviceQueueData?.counts]);
 
   const currentItems = lists[activeTab] || [];
 
@@ -552,7 +659,7 @@ export default function KitchenServiceQueue({
                       className="px-3 py-1.5 rounded-lg bg-[#429B50] hover:bg-emerald-700 text-white font-black text-xs transition inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <Check className="h-3.5 w-3.5" />
-                      <span>{isBusy ? "Serving..." : "Mark Served"}</span>
+                      <span>{isBusy ? "Delivering..." : "Mark Delivered"}</span>
                     </button>
                   ) : isDelivered ? (
                     <span className="inline-flex items-center gap-1 text-xs font-bold text-[#429B50]">

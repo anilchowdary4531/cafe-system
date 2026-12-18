@@ -155,7 +155,10 @@ export default function KitchenTableGroupedGrid({
                         ? getSlaStatus(kot.createdAt, kot.estimatedPrepTimeMinutes, nowMs)
                         : { label: "ON_TIME" };
                       const isOverdue = sla.label === "OVERDUE" && stage !== "DONE" && stage !== "ARCHIVED";
-                      const items = Array.isArray(kot.items) ? kot.items : [];
+                      const rawItems = Array.isArray(kot.items) ? kot.items : [];
+                      const items = stage === "ARCHIVED"
+                        ? rawItems
+                        : rawItems.filter((it) => String(it?.status || "").toUpperCase() !== "CANCELLED");
                       const isUpdating = Number(updatingKotId) === Number(kot.id);
                       const isReprinting = Number(reprintingKotId) === Number(kot.id);
                       const priorityUpper = String(kot.priority || "NORMAL").toUpperCase();

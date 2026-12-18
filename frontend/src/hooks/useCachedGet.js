@@ -45,7 +45,7 @@ export default function useCachedGet(
 
     const refresh = useCallback(({ force = false } = {}) => {
         if (!enabled) return Promise.resolve(null);
-        if (inFlightPromiseRef.current && inFlightKeyRef.current === key) {
+        if (!force && inFlightPromiseRef.current && inFlightKeyRef.current === key) {
             return inFlightPromiseRef.current;
         }
 

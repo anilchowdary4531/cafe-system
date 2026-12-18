@@ -550,7 +550,68 @@ export const updateStatus = async (req, res) => {
       payload: updatedKot,
     });
 
+    if (updatedOrder) {
+      emitToKitchen({
+        io,
+        staff,
+        restaurantId,
+        event: "order:updated",
+        payload: updatedOrder,
+      });
+      emitToKitchen({
+        io,
+        staff,
+        restaurantId,
+        event: "order:status_updated",
+        payload: updatedOrder,
+      });
+      emitToKitchen({
+        io,
+        staff,
+        restaurantId,
+        event: "order.status.updated",
+        payload: { orderId: updatedOrder.id, status: updatedOrder.status, order: updatedOrder },
+      });
+      if (io && updatedOrder.customerId) {
+        io.to(`customer_${updatedOrder.customerId}`).emit("order:status_updated", updatedOrder);
+        io.to(`customer:${updatedOrder.customerId}`).emit("order:status_updated", updatedOrder);
+      }
+    }
+
     if (String(status).toUpperCase() === "READY") {
+      if (Array.isArray(updatedKot?.items)) {
+        for (const kotItem of updatedKot.items) {
+          if (String(kotItem?.status || "").toUpperCase() !== "READY") continue;
+          const enrichedItem = {
+            ...kotItem,
+            kotItemId: kotItem.id,
+            kotId: updatedKot.id,
+            kotNo: updatedKot.kotNo || `KOT-${updatedKot.id}`,
+            orderId: updatedKot.orderId || updatedOrder?.id || null,
+            orderNo: updatedOrder?.orderNo || null,
+            tableId: kotTableId,
+            tableNo: kotTableNo,
+            section: kotSection,
+            stationName: updatedKot.stationName || "Kitchen",
+            waiterName: updatedKot.waiterName || updatedOrder?.assignedWaiterName || null,
+            restaurantId,
+          };
+          emitToKitchen({
+            io,
+            staff,
+            restaurantId,
+            event: "kitchen:item_ready",
+            payload: { kotId, itemId: kotItem.id, status: "READY", kot: updatedKot, item: enrichedItem, tableId: kotTableId, tableNo: kotTableNo, orderNo: updatedOrder?.orderNo || null },
+          });
+          emitToKitchen({
+            io,
+            staff,
+            restaurantId,
+            event: "kitchen.item.ready",
+            payload: { kotId, itemId: kotItem.id, status: "READY", kot: updatedKot, item: enrichedItem, orderId: updatedKot.orderId },
+          });
+        }
+      }
       try {
         const waiterId = await resolveWaiterIdForKot({ prisma: db, kot: updatedKot, order: updatedOrder, actor });
         const tableLabel = kotSection ? `${kotSection} — Table ${kotTableNo}` : (kotTableNo ? `Table ${kotTableNo}` : "Takeaway");
@@ -835,6 +896,23 @@ export const updateItemStatus = async (req, res) => {
       order,
     });
 
+    const enrichedUpdatedItem = updatedItem
+      ? {
+          ...updatedItem,
+          kotItemId: updatedItem.id,
+          kotId: Number(kotId),
+          kotNo: kot?.kotNo || `KOT-${kotId}`,
+          orderId: kot?.orderId || order?.id || null,
+          orderNo: order?.orderNo || kot?.order?.orderNo || null,
+          tableId: kotTableId,
+          tableNo: kotTableNo,
+          section: kotSection,
+          stationName: kot?.stationName || "Kitchen",
+          waiterName: kot?.waiterName || order?.assignedWaiterName || null,
+          restaurantId,
+        }
+      : updatedItem;
+
     // Realtime notification & broadcast (staff + io)
     const io = req.server?.io || req.server?.realtime?.io || req.app?.get?.("io");
     const staff = req.server?.staff || req.server?.realtime?.staff;
@@ -844,7 +922,16 @@ export const updateItemStatus = async (req, res) => {
       staff,
       restaurantId,
       event: "kot:item_updated",
-      payload: { kotId, itemId, status, kot, item: updatedItem },
+      payload: {
+        kotId,
+        itemId,
+        status,
+        kot,
+        item: enrichedUpdatedItem,
+        tableId: kotTableId,
+        tableNo: kotTableNo,
+        orderNo: order?.orderNo || kot?.order?.orderNo || null,
+      },
       targetUserIds: updatedItem?.assignedChefId ? [updatedItem.assignedChefId] : [],
     });
 
@@ -853,9 +940,56 @@ export const updateItemStatus = async (req, res) => {
       staff,
       restaurantId,
       event: "kitchen:item_status_updated",
-      payload: { kotId, itemId, status, kot, item: updatedItem },
+      payload: {
+        kotId,
+        itemId,
+        status,
+        kot,
+        item: enrichedUpdatedItem,
+        tableId: kotTableId,
+        tableNo: kotTableNo,
+        orderNo: order?.orderNo || kot?.order?.orderNo || null,
+      },
       targetUserIds: updatedItem?.assignedChefId ? [updatedItem.assignedChefId] : [],
     });
+
+    if (kot) {
+      emitToKitchen({
+        io,
+        staff,
+        restaurantId,
+        event: "kot:status_updated",
+        payload: kot,
+      });
+    }
+
+    if (order) {
+      emitToKitchen({
+        io,
+        staff,
+        restaurantId,
+        event: "order:updated",
+        payload: order,
+      });
+      emitToKitchen({
+        io,
+        staff,
+        restaurantId,
+        event: "order:status_updated",
+        payload: order,
+      });
+      emitToKitchen({
+        io,
+        staff,
+        restaurantId,
+        event: "order.status.updated",
+        payload: { orderId: order.id, status: order.status, order },
+      });
+      if (io && order.customerId) {
+        io.to(`customer_${order.customerId}`).emit("order:status_updated", order);
+        io.to(`customer:${order.customerId}`).emit("order:status_updated", order);
+      }
+    }
 
     if (String(status).toUpperCase() === "PREPARING") {
       emitToKitchen({
@@ -863,7 +997,7 @@ export const updateItemStatus = async (req, res) => {
         staff,
         restaurantId,
         event: "kitchen.item.preparing",
-        payload: { kotId, itemId, status: "PREPARING", kot, item: updatedItem, orderId: kot?.orderId },
+        payload: { kotId, itemId, status: "PREPARING", kot, item: enrichedUpdatedItem, orderId: kot?.orderId },
       });
     } else if (String(status).toUpperCase() === "OUT_FOR_SERVICE") {
       emitToKitchen({
@@ -871,7 +1005,7 @@ export const updateItemStatus = async (req, res) => {
         staff,
         restaurantId,
         event: "server.item.picked_up",
-        payload: { kotId, itemId, status: "OUT_FOR_SERVICE", kot, item: updatedItem, orderId: kot?.orderId },
+        payload: { kotId, itemId, status: "OUT_FOR_SERVICE", kot, item: enrichedUpdatedItem, orderId: kot?.orderId },
       });
     } else if (String(status).toUpperCase() === "READY") {
       emitToKitchen({
@@ -879,14 +1013,23 @@ export const updateItemStatus = async (req, res) => {
         staff,
         restaurantId,
         event: "kitchen:item_ready",
-        payload: { kotId, itemId, status, kot, item: updatedItem },
+        payload: {
+          kotId,
+          itemId,
+          status,
+          kot,
+          item: enrichedUpdatedItem,
+          tableId: kotTableId,
+          tableNo: kotTableNo,
+          orderNo: order?.orderNo || kot?.order?.orderNo || null,
+        },
       });
       emitToKitchen({
         io,
         staff,
         restaurantId,
         event: "kitchen.item.ready",
-        payload: { kotId, itemId, status: "READY", kot, item: updatedItem, orderId: kot?.orderId },
+        payload: { kotId, itemId, status: "READY", kot, item: enrichedUpdatedItem, orderId: kot?.orderId },
       });
 
       // Dispatch persistent notification for the assigned Server / Waiter

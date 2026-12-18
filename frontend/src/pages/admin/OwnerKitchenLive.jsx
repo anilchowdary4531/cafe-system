@@ -263,6 +263,62 @@ export default function OwnerKitchenLive() {
 
     // Main Data State
     const [orders, setOrders] = useState([]);
+    const [staleAuditOpen, setStaleAuditOpen] = useState(false);
+    const [staleAuditLoading, setStaleAuditLoading] = useState(false);
+    const [staleAuditData, setStaleAuditData] = useState(null);
+    const [selectedStaleKotIds, setSelectedStaleKotIds] = useState([]);
+    const [reconcilingStale, setReconcilingStale] = useState(false);
+
+    const handleOpenStaleAudit = async () => {
+        if (!restaurantId) return;
+        setStaleAuditOpen(true);
+        setStaleAuditLoading(true);
+        try {
+            const res = await api.get(`/owner/${restaurantId}/kitchen/stale-audit`);
+            setStaleAuditData(res.data || null);
+            const staleIds = (res.data?.closedSessionStale || []).map((k) => Number(k.kotId)).filter(Boolean);
+            setSelectedStaleKotIds(staleIds);
+        } catch (err) {
+            showToast({
+                title: "Audit Failed",
+                message: err?.response?.data?.message || "Could not audit stale KOTs.",
+                variant: "error",
+            });
+        } finally {
+            setStaleAuditLoading(false);
+        }
+    };
+
+    const handleConfirmReconcileStale = async () => {
+        if (!restaurantId || selectedStaleKotIds.length === 0) return;
+        if (!window.confirm(`Confirm cancelling ${selectedStaleKotIds.length} stale KOT(s) from closed sessions? Historical records and audit logs will be preserved.`)) {
+            return;
+        }
+        setReconcilingStale(true);
+        try {
+            await api.post(`/owner/${restaurantId}/kitchen/stale-reconcile`, {
+                kotIds: selectedStaleKotIds,
+                action: "CANCEL_STALE",
+                confirm: true,
+                reason: "Reconciled stale KOTs from closed table sessions via Kitchen Audit",
+            });
+            showToast({
+                title: "Stale KOTs Reconciled",
+                message: `${selectedStaleKotIds.length} stale KOT(s) cancelled and archived.`,
+                variant: "success",
+            });
+            setStaleAuditOpen(false);
+            handleRefreshAll();
+        } catch (err) {
+            showToast({
+                title: "Reconcile Failed",
+                message: err?.response?.data?.message || "Could not reconcile stale KOTs.",
+                variant: "error",
+            });
+        } finally {
+            setReconcilingStale(false);
+        }
+    };
     const [kots, setKots] = useState([]);
     const [stations, setStations] = useState([]);
     const [printers, setPrinters] = useState([]);
@@ -627,16 +683,19 @@ export default function OwnerKitchenLive() {
         socket.on("order:cancelled", onUpdated);
         socket.on("kot:cancelled", onKotUpdated);
         socket.on("kot:status_updated", onKotUpdated);
+        socket.on("kot:updated", onKotUpdated);
         socket.on("kot:printed", handlePrintSync);
         socket.on("kot:print_failed", handlePrintSync);
         socket.on("kot:created", handlePrintSync);
         socket.on("kot:item_updated", handleKitchenItemSync);
+        socket.on("kitchen:item_status_updated", handleKitchenItemSync);
         socket.on("kitchen:item_served", handleKitchenItemSync);
         socket.on("kitchen:item_ready", handleKitchenItemSync);
         socket.on("food:delivered", handleKitchenItemSync);
         socket.on("kitchen.item.ready", handleKitchenItemSync);
         socket.on("server.item.picked_up", handleKitchenItemSync);
         socket.on("server.item.delivered", handleKitchenItemSync);
+        socket.on("order:status_updated", onUpdated);
         socket.on("order.status.updated", onUpdated);
         socket.on("kitchen:config_updated", handleKitchenConfigUpdated);
         return () => {
@@ -645,16 +704,19 @@ export default function OwnerKitchenLive() {
             socket.off("order:cancelled", onUpdated);
             socket.off("kot:cancelled", onKotUpdated);
             socket.off("kot:status_updated", onKotUpdated);
+            socket.off("kot:updated", onKotUpdated);
             socket.off("kot:printed", handlePrintSync);
             socket.off("kot:print_failed", handlePrintSync);
             socket.off("kot:created", handlePrintSync);
             socket.off("kot:item_updated", handleKitchenItemSync);
+            socket.off("kitchen:item_status_updated", handleKitchenItemSync);
             socket.off("kitchen:item_served", handleKitchenItemSync);
             socket.off("kitchen:item_ready", handleKitchenItemSync);
             socket.off("food:delivered", handleKitchenItemSync);
             socket.off("kitchen.item.ready", handleKitchenItemSync);
             socket.off("server.item.picked_up", handleKitchenItemSync);
             socket.off("server.item.delivered", handleKitchenItemSync);
+            socket.off("order:status_updated", onUpdated);
             socket.off("order.status.updated", onUpdated);
             socket.off("kitchen:config_updated", handleKitchenConfigUpdated);
         };
@@ -1137,6 +1199,14 @@ export default function OwnerKitchenLive() {
                         >
                             <span className="font-bold">Cancelled</span>
                             <span className="rounded-md bg-rose-500/20 px-2 py-0.5 text-xs font-extrabold">{overviewStats.cancelled}</span>
+                        </button>
+                        <button
+                            type="button"
+                            data-testid="open-stale-kot-audit-btn"
+                            onClick={handleOpenStaleAudit}
+                            className="inline-flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-1.5 text-xs font-bold text-amber-600 dark:text-amber-400 transition hover:bg-amber-500/20 cursor-pointer"
+                        >
+                            <span className="font-bold">Audit Stale KOTs</span>
                         </button>
                     </div>
 
@@ -2609,6 +2679,117 @@ export default function OwnerKitchenLive() {
                                     ))
                                 )}
                             </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Stale KOT Audit & Reconciliation Modal */}
+            {staleAuditOpen && (
+                <div
+                    data-testid="stale-kot-audit-modal"
+                    className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+                    onClick={() => setStaleAuditOpen(false)}
+                >
+                    <div
+                        className="w-full max-w-2xl rounded-2xl bg-[color:var(--app-surface,#fff)] border border-[color:var(--app-border)]/40 p-4 space-y-3 shadow-xl max-h-[85vh] flex flex-col"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between">
+                            <div>
+                                <h3 className="text-sm font-extrabold text-[color:var(--app-heading)]">
+                                    Stale Kitchen KOT Audit
+                                </h3>
+                                <p className="text-[11px] theme-muted">
+                                    Inspects open KOTs linked to closed/freed table sessions without deleting history.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setStaleAuditOpen(false)}
+                                className="text-xs font-bold theme-muted hover:text-[color:var(--app-text)] cursor-pointer"
+                            >
+                                Close
+                            </button>
+                        </div>
+
+                        {staleAuditLoading ? (
+                            <div className="py-8 text-center text-xs theme-muted">Running stale KOT audit...</div>
+                        ) : staleAuditData ? (
+                            <div className="flex-1 overflow-y-auto space-y-3">
+                                <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                                    <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2">
+                                        <div className="font-extrabold text-emerald-600">{staleAuditData.summary?.genuinelyActiveCount ?? 0}</div>
+                                        <div className="text-[10px] theme-muted">Genuinely Active</div>
+                                    </div>
+                                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2">
+                                        <div className="font-extrabold text-amber-600">{staleAuditData.summary?.closedSessionStaleCount ?? 0}</div>
+                                        <div className="text-[10px] theme-muted">Closed-Session Stale</div>
+                                    </div>
+                                    <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-2">
+                                        <div className="font-extrabold text-rose-600">{staleAuditData.summary?.orphanedCount ?? 0}</div>
+                                        <div className="text-[10px] theme-muted">Orphaned</div>
+                                    </div>
+                                </div>
+
+                                {(staleAuditData.closedSessionStale || []).length === 0 ? (
+                                    <div className="py-6 text-center text-xs theme-muted">
+                                        No closed-session stale KOTs found.
+                                    </div>
+                                ) : (
+                                    <div className="space-y-1.5">
+                                        {staleAuditData.closedSessionStale.map((k) => {
+                                            const checked = selectedStaleKotIds.includes(k.kotId);
+                                            return (
+                                                <label
+                                                    key={k.kotId}
+                                                    className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs cursor-pointer"
+                                                >
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={() =>
+                                                                setSelectedStaleKotIds((prev) =>
+                                                                    prev.includes(k.kotId)
+                                                                        ? prev.filter((id) => id !== k.kotId)
+                                                                        : [...prev, k.kotId]
+                                                                )
+                                                            }
+                                                        />
+                                                        <span className="font-mono font-bold">{k.kotNo}</span>
+                                                        <span>Table {k.tableNo || "N/A"}</span>
+                                                        <span className="theme-muted">({k.unfinishedItemCount} items • {k.ageMinutes}m old)</span>
+                                                    </div>
+                                                    <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-amber-500/20 text-amber-700">
+                                                        {k.kotStatus}
+                                                    </span>
+                                                </label>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        ) : null}
+
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-[color:var(--app-border)]/30">
+                            <button
+                                type="button"
+                                onClick={() => setStaleAuditOpen(false)}
+                                className="rounded-lg border border-[color:var(--app-border)]/40 px-3 py-1.5 text-xs font-bold cursor-pointer"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                disabled={reconcilingStale || selectedStaleKotIds.length === 0}
+                                onClick={handleConfirmReconcileStale}
+                                className="rounded-lg bg-red-600 hover:bg-red-700 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                            >
+                                {reconcilingStale
+                                    ? "Reconciling..."
+                                    : `Cancel Selected Stale (${selectedStaleKotIds.length})`}
+                            </button>
                         </div>
                     </div>
                 </div>

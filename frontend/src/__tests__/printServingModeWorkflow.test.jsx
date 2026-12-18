@@ -57,5 +57,57 @@ describe("Print-Based Order Serving Mode — Slip Markup & Server Queue Grouping
     fireEvent.click(screen.getByTestId("mark-served-btn-1"));
     expect(onMarkServed).toHaveBeenCalledTimes(1);
     expect(onMarkServed.mock.calls[0][0].id).toBe(1);
+    expect(screen.getByTestId("mark-served-btn-1")).toHaveTextContent("Mark Delivered");
+  });
+
+  it("merges newly-ready realtime fallback items with existing serviceQueueData.readyItems and immediately hides delivered items", () => {
+    const onMarkServed = vi.fn();
+    const { rerender } = render(
+      <KitchenServiceQueue
+        serviceQueueData={{
+          readyItems: [
+            { id: 10, kotItemId: 10, orderId: 201, orderNo: "ORD-201", kotNo: "KOT-128", tableNo: "A3", itemName: "Latte", qty: 1, status: "READY", stationName: "Coffee Bar" },
+          ],
+          outForServiceItems: [],
+          recentlyDeliveredItems: [],
+          allItems: [
+            { id: 10, kotItemId: 10, orderId: 201, orderNo: "ORD-201", kotNo: "KOT-128", tableNo: "A3", itemName: "Latte", qty: 1, status: "READY", stationName: "Coffee Bar" },
+          ],
+        }}
+        readyItemsFallback={[
+          { id: 11, kotItemId: 11, orderId: 201, orderNo: "ORD-201", kotNo: "KOT-128", tableNo: "A3", itemName: "Espresso", qty: 1, status: "READY", stationName: "Coffee Bar" },
+        ]}
+        onMarkServed={onMarkServed}
+      />
+    );
+
+    expect(screen.getByTestId("service-queue-item-10")).toBeInTheDocument();
+    expect(screen.getByTestId("service-queue-item-11")).toBeInTheDocument();
+    expect(screen.getByTestId("service-queue-tab-ready")).toHaveTextContent("Ready to Serve (2)");
+
+    rerender(
+      <KitchenServiceQueue
+        serviceQueueData={{
+          readyItems: [
+            { id: 10, kotItemId: 10, orderId: 201, orderNo: "ORD-201", kotNo: "KOT-128", tableNo: "A3", itemName: "Latte", qty: 1, status: "READY", stationName: "Coffee Bar" },
+          ],
+          outForServiceItems: [],
+          recentlyDeliveredItems: [],
+          allItems: [
+            { id: 10, kotItemId: 10, orderId: 201, orderNo: "ORD-201", kotNo: "KOT-128", tableNo: "A3", itemName: "Latte", qty: 1, status: "READY", stationName: "Coffee Bar" },
+          ],
+        }}
+        readyItemsFallback={[
+          { id: 11, kotItemId: 11, orderId: 201, orderNo: "ORD-201", kotNo: "KOT-128", tableNo: "A3", itemName: "Espresso", qty: 1, status: "READY", stationName: "Coffee Bar" },
+        ]}
+        realtimeRemovedItemIds={new Set([10])}
+        realtimeItemStatusOverrides={{ 10: { status: "SERVED", deliveryStatus: "DELIVERED" } }}
+        onMarkServed={onMarkServed}
+      />
+    );
+
+    expect(screen.queryByTestId("service-queue-item-10")).not.toBeInTheDocument();
+    expect(screen.getByTestId("service-queue-item-11")).toBeInTheDocument();
+    expect(screen.getByTestId("service-queue-tab-ready")).toHaveTextContent("Ready to Serve (1)");
   });
 });

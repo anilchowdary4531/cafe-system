@@ -24,6 +24,7 @@ import {
     subscribeOwnerNotifications,
     appendOwnerNotification,
 } from "../../utils/ownerNotifications";
+import { showToast } from "../../utils/toast";
 import OwnerMenuButton from "../../components/OwnerMenuButton";
 
 const formatTime = (value) => {
@@ -45,8 +46,12 @@ export default function OwnerNotifications() {
     const [loading, setLoading] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [fetchError, setFetchError] = useState("");
-    const [filterType, setFilterType] = useState("ALL"); // ALL | UNREAD | ORDERS | TABLES | SUCCESS | INFO
+    const [filterType, setFilterType] = useState("ALL"); // ALL | UNREAD | UNRESOLVED_KITCHEN | ORDERS | TABLES | SUCCESS | INFO
     const [searchQuery, setSearchQuery] = useState("");
+    const [selectedItemsByNotif, setSelectedItemsByNotif] = useState({});
+    const [resolvingNotifId, setResolvingNotifId] = useState(null);
+    const [confirmRemovalState, setConfirmRemovalState] = useState(null); // { notificationId, itemIds, tableNo }
+    const [expandedNotifIds, setExpandedNotifIds] = useState({});
     const { socket } = useStaffSocket?.() || {};
     const outletCtx = typeof useOutletContext === "function" ? useOutletContext() : null;
     const { user } = useAuth?.() || {};
@@ -156,6 +161,7 @@ export default function OwnerNotifications() {
 
         socket.on("notification:new", handleNewNotification);
         socket.on("notification:updated", handleRefetch);
+        socket.on("kitchen:unfinished_items_alert", handleRefetch);
         socket.on("table:session_updated", handleRefetch);
         socket.on("food:delivered", handleRefetch);
         socket.on("order:updated", handleRefetch);
@@ -166,6 +172,7 @@ export default function OwnerNotifications() {
         return () => {
             socket.off("notification:new", handleNewNotification);
             socket.off("notification:updated", handleRefetch);
+            socket.off("kitchen:unfinished_items_alert", handleRefetch);
             socket.off("table:session_updated", handleRefetch);
             socket.off("food:delivered", handleRefetch);
             socket.off("order:updated", handleRefetch);
@@ -211,6 +218,66 @@ export default function OwnerNotifications() {
         }
     };
 
+    const unresolvedKitchenNotifs = useMemo(
+        () =>
+            notifications.filter((n) => {
+                const isAlert =
+                    String(n.type || "").toUpperCase() === "UNFINISHED_KITCHEN_ITEMS_ALERT" ||
+                    n.data?.alertType === "UNFINISHED_KITCHEN_ITEMS";
+                if (!isAlert) return false;
+                const items = Array.isArray(n.data?.items) ? n.data.items : [];
+                return (
+                    String(n.data?.resolutionStatus || "").toUpperCase() !== "RESOLVED" &&
+                    items.some((it) => !it.resolutionState || it.resolutionState === "UNRESOLVED")
+                );
+            }),
+        [notifications]
+    );
+
+    const toggleItemSelection = (notifId, kotItemId) => {
+        setSelectedItemsByNotif((prev) => {
+            const current = new Set(prev[notifId] || []);
+            if (current.has(kotItemId)) current.delete(kotItemId);
+            else current.add(kotItemId);
+            return { ...prev, [notifId]: Array.from(current) };
+        });
+    };
+
+    const handleResolveUnfinishedItems = async ({ notificationId, itemIds, action, reason = null }) => {
+        if (!restaurantId || !Array.isArray(itemIds) || itemIds.length === 0) return;
+        setResolvingNotifId(notificationId);
+        try {
+            const res = await api.post(`/owner/${restaurantId}/kitchen/unfinished-items/resolve`, {
+                notificationId,
+                itemIds,
+                action,
+                reason,
+            });
+            if (res.data?.ok) {
+                showToast?.({
+                    title: action === "REMOVE_FROM_KITCHEN" ? "Removed from Kitchen" : "Kept in Kitchen",
+                    message:
+                        action === "REMOVE_FROM_KITCHEN"
+                            ? `${itemIds.length} item(s) cancelled and removed from active kitchen queues.`
+                            : `${itemIds.length} item(s) kept in kitchen workflow.`,
+                    variant: "success",
+                });
+                setSelectedItemsByNotif((prev) => ({ ...prev, [notificationId]: [] }));
+                setConfirmRemovalState(null);
+                await fetchBackendNotifications(true);
+                window.dispatchEvent(new CustomEvent("notifications:updated", { detail: { source: "OwnerNotifications" } }));
+            }
+        } catch (err) {
+            showToast?.({
+                title: "Resolution Failed",
+                message: err?.response?.data?.message || err?.message || "Could not resolve kitchen items",
+                variant: "error",
+            });
+        } finally {
+            setResolvingNotifId(null);
+        }
+    };
+
     // Filter & Search Notifications
     const filteredNotifications = useMemo(() => {
         return notifications.filter((item) => {
@@ -219,6 +286,15 @@ export default function OwnerNotifications() {
 
             // Type / Unread filter
             if (filterType === "UNREAD" && !isUnread) return false;
+            if (
+                filterType === "UNRESOLVED_KITCHEN" &&
+                !(
+                    typeUpper === "UNFINISHED_KITCHEN_ITEMS_ALERT" ||
+                    item.data?.alertType === "UNFINISHED_KITCHEN_ITEMS"
+                )
+            ) {
+                return false;
+            }
             if (filterType === "ORDERS" && !typeUpper.includes("ORDER") && !typeUpper.includes("DELIVER") && !typeUpper.includes("FOOD") && !typeUpper.includes("KOT")) return false;
             if (filterType === "TABLES" && !typeUpper.includes("TABLE") && !typeUpper.includes("WAITER") && !typeUpper.includes("BILL")) return false;
             if (filterType === "SUCCESS" && !["SUCCESS", "PAYMENT", "DELIVERED", "SERVED", "CLEANED", "ACCEPTED", "COMPLETED"].some((t) => typeUpper.includes(t))) return false;
@@ -284,17 +360,20 @@ export default function OwnerNotifications() {
             <div className="flex flex-wrap items-center justify-between gap-2 py-1 text-xs">
                 {/* Filter Quick Tabs */}
                 <div className="flex items-center gap-1 overflow-x-auto py-0.5 text-[11px]">
-                    {["ALL", "UNREAD", "ORDERS", "TABLES", "SUCCESS", "INFO"].map((tab) => (
+                    {["ALL", "UNREAD", "UNRESOLVED_KITCHEN", "ORDERS", "TABLES", "SUCCESS", "INFO"].map((tab) => (
                         <button
                             key={tab}
                             onClick={() => setFilterType(tab)}
-                            className={`rounded-lg px-3 py-1 font-bold transition ${
+                            data-testid={`notif-filter-${tab}`}
+                            className={`rounded-lg px-3 py-1 font-bold transition whitespace-nowrap ${
                                 filterType === tab
                                     ? "bg-orange-500 text-white shadow-sm"
                                     : "theme-muted hover:text-[color:var(--app-text)] hover:bg-black/5 dark:hover:bg-white/5"
                             }`}
                         >
-                            {tab}
+                            {tab === "UNRESOLVED_KITCHEN"
+                                ? `UNRESOLVED KITCHEN (${unresolvedKitchenNotifs.length})`
+                                : tab}
                         </button>
                     ))}
                 </div>
@@ -392,6 +471,143 @@ export default function OwnerNotifications() {
                                     <p className="text-[11px] theme-muted leading-relaxed">
                                         {item.message}
                                     </p>
+
+                                    {/* Unfinished Kitchen Items Interactive Resolution Panel */}
+                                    {(typeUpper === "UNFINISHED_KITCHEN_ITEMS_ALERT" ||
+                                        item.data?.alertType === "UNFINISHED_KITCHEN_ITEMS") &&
+                                        Array.isArray(item.data?.items) &&
+                                        item.data.items.length > 0 && (() => {
+                                            const alertItems = item.data.items;
+                                            const unresolvedItems = alertItems.filter(
+                                                (it) => !it.resolutionState || it.resolutionState === "UNRESOLVED"
+                                            );
+                                            const isExpanded = expandedNotifIds[item.id] ?? unresolvedItems.length > 0;
+                                            const selectedIds = (selectedItemsByNotif[item.id] || []).length > 0
+                                                ? selectedItemsByNotif[item.id]
+                                                : unresolvedItems.map((it) => Number(it.kotItemId)).filter(Boolean);
+                                            const isBusy = resolvingNotifId === item.id;
+
+                                            return (
+                                                <div
+                                                    data-testid={`unfinished-kitchen-panel-${item.id}`}
+                                                    className="mt-2 rounded-xl border border-amber-200 bg-amber-50/50 p-2.5 space-y-2"
+                                                >
+                                                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="font-extrabold text-amber-900">
+                                                                {unresolvedItems.length > 0
+                                                                    ? `${unresolvedItems.length} Unresolved of ${alertItems.length} Item(s)`
+                                                                    : `All ${alertItems.length} Item(s) Resolved`}
+                                                            </span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setExpandedNotifIds((prev) => ({
+                                                                        ...prev,
+                                                                        [item.id]: !isExpanded,
+                                                                    }))
+                                                                }
+                                                                className="text-orange-600 font-bold hover:underline cursor-pointer"
+                                                            >
+                                                                {isExpanded ? "Hide details" : "View details"}
+                                                            </button>
+                                                        </div>
+                                                        {unresolvedItems.length > 0 && (
+                                                            <div className="flex items-center gap-1.5">
+                                                                <button
+                                                                    type="button"
+                                                                    data-testid={`keep-in-kitchen-${item.id}`}
+                                                                    disabled={isBusy || selectedIds.length === 0}
+                                                                    onClick={() =>
+                                                                        handleResolveUnfinishedItems({
+                                                                            notificationId: item.id,
+                                                                            itemIds: selectedIds,
+                                                                            action: "KEEP_IN_KITCHEN",
+                                                                        })
+                                                                    }
+                                                                    className="rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-2.5 py-1 text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                                                                >
+                                                                    Keep in Kitchen
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    data-testid={`remove-from-kitchen-${item.id}`}
+                                                                    disabled={isBusy || selectedIds.length === 0}
+                                                                    onClick={() =>
+                                                                        setConfirmRemovalState({
+                                                                            notificationId: item.id,
+                                                                            itemIds: selectedIds,
+                                                                            tableNo: tableNo || item.data?.tableNo || "",
+                                                                        })
+                                                                    }
+                                                                    className="rounded-lg bg-red-600 hover:bg-red-700 text-white px-2.5 py-1 text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                                                                >
+                                                                    Remove from Kitchen
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </div>
+
+                                                    {isExpanded && (
+                                                        <div className="space-y-1">
+                                                            {alertItems.map((it) => {
+                                                                const kotItemId = Number(it.kotItemId);
+                                                                const isUnresolved = !it.resolutionState || it.resolutionState === "UNRESOLVED";
+                                                                const isChecked = selectedIds.includes(kotItemId);
+                                                                return (
+                                                                    <div
+                                                                        key={kotItemId}
+                                                                        data-testid={`unfinished-item-row-${kotItemId}`}
+                                                                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white border border-amber-200/80 px-2.5 py-1.5 text-[11px]"
+                                                                    >
+                                                                        <div className="flex items-center gap-2 min-w-0">
+                                                                            {isUnresolved && (
+                                                                                <input
+                                                                                    type="checkbox"
+                                                                                    checked={isChecked}
+                                                                                    onChange={() => toggleItemSelection(item.id, kotItemId)}
+                                                                                    aria-label={`Select ${it.itemName}`}
+                                                                                    className="rounded border-slate-300 text-orange-500 focus:ring-orange-500"
+                                                                                />
+                                                                            )}
+                                                                            <span className="font-bold text-slate-900">
+                                                                                {it.qty}x {it.itemName}
+                                                                            </span>
+                                                                            <span className="font-mono text-slate-500">
+                                                                                {it.kotNo}
+                                                                            </span>
+                                                                            {it.orderNo && (
+                                                                                <span className="font-mono text-slate-400">
+                                                                                    ({it.orderNo})
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+                                                                        <div className="flex items-center gap-2">
+                                                                            <span className="text-slate-500">
+                                                                                Pending {it.pendingMinutes ?? 0}m
+                                                                            </span>
+                                                                            <span
+                                                                                className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                                                                    it.resolutionState === "CANCELLED"
+                                                                                        ? "bg-red-50 text-red-700 border border-red-200"
+                                                                                        : it.resolutionState === "KEPT_IN_KITCHEN"
+                                                                                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                                                                          : "bg-amber-50 text-amber-800 border border-amber-200"
+                                                                                }`}
+                                                                            >
+                                                                                {it.resolutionState && it.resolutionState !== "UNRESOLVED"
+                                                                                    ? it.resolutionState
+                                                                                    : it.status}
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })()}
                                 </div>
 
                                 {/* Right Column: Time & Mark Read Action */}
@@ -421,6 +637,54 @@ export default function OwnerNotifications() {
                             </div>
                         );
                     })}
+                </div>
+            )}
+            {/* Confirmation Modal for Removing Unfinished Items from Kitchen */}
+            {confirmRemovalState && (
+                <div
+                    data-testid="confirm-remove-kitchen-modal"
+                    className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+                    onClick={() => setConfirmRemovalState(null)}
+                >
+                    <div
+                        className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-4 space-y-3 shadow-xl"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <h3 className="text-sm font-extrabold text-slate-900">
+                            Confirm Remove from Kitchen
+                        </h3>
+                        <p className="text-xs text-slate-600">
+                            Are you sure you want to cancel {confirmRemovalState.itemIds.length} unfinished item(s)
+                            {confirmRemovalState.tableNo ? ` for Table ${confirmRemovalState.tableNo}` : ""}? Cancelled items will be removed from active kitchen queues and preserved in audit history.
+                        </p>
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                            <button
+                                type="button"
+                                onClick={() => setConfirmRemovalState(null)}
+                                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="confirm-remove-kitchen-btn"
+                                disabled={resolvingNotifId === confirmRemovalState.notificationId}
+                                onClick={() =>
+                                    handleResolveUnfinishedItems({
+                                        notificationId: confirmRemovalState.notificationId,
+                                        itemIds: confirmRemovalState.itemIds,
+                                        action: "REMOVE_FROM_KITCHEN",
+                                        reason: `Owner removed unfinished items after Table ${confirmRemovalState.tableNo || ""} was marked free`.trim(),
+                                    })
+                                }
+                                className="rounded-lg bg-red-600 hover:bg-red-700 px-3 py-1.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                            >
+                                {resolvingNotifId === confirmRemovalState.notificationId
+                                    ? "Removing..."
+                                    : "Confirm Cancellation"}
+                            </button>
+                        </div>
+                    </div>
                 </div>
             )}
         </div>
