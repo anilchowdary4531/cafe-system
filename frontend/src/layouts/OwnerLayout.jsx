@@ -1963,11 +1963,7 @@ export default function OwnerLayout() {
 
         const tableNoLabel = table?.tableNo || table?.label || "this table";
 
-        if (table?.isBlocked || String(table?.status || "").toUpperCase() === "BLOCKED") {
-        return "BLOCKED_TABLE";
-    }
-
-    const activeOrders = Array.isArray(table?.activeOrders) ? table.activeOrders : [];
+        const activeOrders = Array.isArray(table?.activeOrders) ? table.activeOrders : [];
         const hasUnpaidOrders = activeOrders.some((o) => {
             const payStatus = String(o?.paymentStatus || o?.payment_status || "PENDING").toUpperCase();
             return payStatus !== "PAID" && payStatus !== "SUCCESS";

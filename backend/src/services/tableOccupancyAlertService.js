@@ -217,10 +217,69 @@ export async function acknowledgeTableOccupancyAlert({
     ? { id: sid, restaurantId: rid, status: { in: ["OPEN", "BILLING", "PAID"] } }
     : { restaurantId: rid, tableId: tid, status: { in: ["OPEN", "BILLING", "PAID"] } };
 
-  const session = await prisma.tableSession.findFirst({
+  let session = await prisma.tableSession.findFirst({
     where,
     orderBy: { openedAt: "desc" },
   });
+
+  // Fallback for occupied tables whose active orders were created without a TableSession record
+  if (!session && tid && prisma.diningTable && prisma.order) {
+    const diningTable = await prisma.diningTable.findFirst({
+      where: { id: tid, restaurantId: rid },
+    });
+    if (diningTable) {
+      const activeOrders = diningTable.tableNo
+        ? await prisma.order.findMany({
+            where: {
+              restaurantId: rid,
+              tableNo: diningTable.tableNo,
+              status: {
+                in: [
+                  "PLACED",
+                  "ACCEPTED",
+                  "PREPARING",
+                  "READY",
+                  "PARTIALLY_DELIVERED",
+                  "SERVED",
+                  "DELIVERED",
+                  "COMPLETED",
+                  "PAYMENT_PENDING",
+                ],
+              },
+              tableSessionId: null,
+            },
+            orderBy: { createdAt: "asc" },
+          })
+        : [];
+
+      if (diningTable.isOccupied || activeOrders.length > 0) {
+        const earliestAt = activeOrders[0]?.createdAt ? new Date(activeOrders[0].createdAt) : now;
+        const subtotal = activeOrders.reduce((s, o) => s + Number(o?.total || 0), 0);
+        session = await prisma.$transaction(async (tx) => {
+          const created = await tx.tableSession.create({
+            data: {
+              restaurantId: rid,
+              tableId: tid,
+              tableNo: diningTable.tableNo,
+              status: "OPEN",
+              waiterId: diningTable.assignedWaiterId || null,
+              waiterName: diningTable.assignedWaiterName || null,
+              subtotal,
+              total: subtotal,
+              openedAt: earliestAt,
+            },
+          });
+          if (activeOrders.length > 0) {
+            await tx.order.updateMany({
+              where: { id: { in: activeOrders.map((o) => o.id) } },
+              data: { tableSessionId: created.id },
+            });
+          }
+          return created;
+        });
+      }
+    }
+  }
 
   if (!session) {
     return { ok: false, statusCode: 404, message: "No active table session found." };
