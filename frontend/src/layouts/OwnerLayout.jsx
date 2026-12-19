@@ -55,6 +55,7 @@ import {
 } from "lucide-react";
 import AssignServerModal from "../components/AssignServerModal";
 import TableOrderModal from "../components/TableOrderModal";
+import ServerAssignmentQuickView from "../components/ServerAssignmentQuickView";
 import { groupLiveOrdersByTable, getOrderItemQuantity } from "../utils/liveOrderGrouping";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
@@ -828,7 +829,7 @@ export default function OwnerLayout() {
     const [tableZoom, setTableZoom] = useState(() => {
         try {
             const saved = localStorage.getItem("owner_table_zoom_level");
-            return saved ? Math.min(180, Math.max(40, Number(saved))) : 100;
+            return saved ? Math.min(120, Math.max(50, Number(saved))) : 100;
         } catch {
             return 100;
         }
@@ -837,7 +838,7 @@ export default function OwnerLayout() {
     const changeTableZoom = (updater) => {
         setTableZoom((prev) => {
             const next = typeof updater === "function" ? updater(prev) : updater;
-            const clamped = Math.min(180, Math.max(40, next));
+            const clamped = Math.min(120, Math.max(50, next));
             try {
                 localStorage.setItem("owner_table_zoom_level", String(clamped));
             } catch { }
@@ -2696,6 +2697,12 @@ export default function OwnerLayout() {
                                         <ChefHat size={18} />
                                     </button>
                                 )}
+                                <ServerAssignmentQuickView
+                                    servers={eligibleServers}
+                                    tables={tableOverview.tables}
+                                    tableAssignments={tableAssignments}
+                                    loading={staffOverview.loading}
+                                />
                                 {access.notifications && (
                                     <button
                                         onClick={() => navigate("/owner/notifications")}
@@ -2839,20 +2846,23 @@ export default function OwnerLayout() {
                                                 <button
                                                     type="button"
                                                     onClick={() => changeTableZoom((prev) => prev - 10)}
-                                                    disabled={tableZoom <= 40}
+                                                    disabled={tableZoom <= 50}
                                                     className="p-1 rounded-md text-[color:var(--app-muted)] hover:text-[color:var(--app-text)] hover:bg-black/10 dark:hover:bg-white/10 transition disabled:opacity-30"
                                                     title="Decrease table box size (Zoom Out)"
                                                     aria-label="Zoom Out"
                                                 >
                                                     <ZoomOut size={14} />
                                                 </button>
-                                                <span className="text-[10px] font-extrabold px-1 min-w-[34px] text-center theme-muted select-none">
+                                                <span
+                                                    data-testid="table-zoom-value"
+                                                    className="text-[10px] font-extrabold px-1 min-w-[34px] text-center theme-muted select-none"
+                                                >
                                                     {tableZoom}%
                                                 </span>
                                                 <button
                                                     type="button"
                                                     onClick={() => changeTableZoom((prev) => prev + 10)}
-                                                    disabled={tableZoom >= 180}
+                                                    disabled={tableZoom >= 120}
                                                     className="p-1 rounded-md text-[color:var(--app-muted)] hover:text-[color:var(--app-text)] hover:bg-black/10 dark:hover:bg-white/10 transition disabled:opacity-30"
                                                     title="Increase table box size (Zoom In)"
                                                     aria-label="Zoom In"
@@ -2945,18 +2955,19 @@ export default function OwnerLayout() {
                                                         </div>
 
                                                         <div
+                                                            data-testid={`table-grid-${groupName}`}
                                                             className={
                                                                 isDashboardRoute
-                                                                    ? "grid gap-3 sm:gap-4 w-full auto-rows-fr overflow-visible pt-1"
+                                                                    ? "grid w-full auto-rows-fr overflow-visible pt-1"
                                                                     : "flex flex-wrap gap-2 pt-1"
                                                             }
                                                             style={
                                                                 isDashboardRoute
                                                                     ? {
-                                                                        gridTemplateColumns: `repeat(auto-fill, minmax(${Math.max(
-                                                                            155,
-                                                                            Math.round(175 * (tableZoom / 100))
-                                                                        )}px, 1fr))`,
+                                                                        gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${Math.round(
+                                                                            170 * (tableZoom / 100)
+                                                                        )}px), ${Math.round(220 * (tableZoom / 100))}px))`,
+                                                                        gap: `${Math.max(6, Math.round(12 * (tableZoom / 100)))}px`,
                                                                     }
                                                                     : undefined
                                                             }
@@ -3048,6 +3059,13 @@ export default function OwnerLayout() {
                                                                         Boolean(table.activeSession?.occupancyAlertActive) ||
                                                                         occupiedMinutes >= 90);
 
+                                                                const zoomScale = tableZoom / 100;
+                                                                const scaledLabelPx = Math.max(10, Math.round(18 * zoomScale));
+                                                                const scaledMetaPx = Math.max(7, Math.round(10 * zoomScale));
+                                                                const scaledIconPx = Math.max(8, Math.round(11 * zoomScale));
+                                                                const scaledMoreIconPx = Math.max(10, Math.round(14 * zoomScale));
+                                                                const scaledGapPx = Math.max(3, Math.round(8 * zoomScale));
+
                                                                 return (
                                                                     <div
                                                                         key={table.key}
@@ -3072,7 +3090,7 @@ export default function OwnerLayout() {
                                                                                 ? ` - Managed by ${assignedStaffLabel}`
                                                                                 : ""
                                                                             }`}
-                                                                        className={`theme-table-box cursor-pointer relative w-full flex flex-col justify-between rounded-xl border p-3 text-xs transition-all duration-150 state-${tableStateClassToken} ${table.isOccupied ? "is-occupied" : ""
+                                                                        className={`theme-table-box cursor-pointer relative w-full flex flex-col justify-between border text-xs transition-all duration-150 state-${tableStateClassToken} ${table.isOccupied ? "is-occupied" : ""
                                                                             } ${showLongOccupancyAlert
                                                                                 ? "border-red-500/60 bg-red-500/[0.03]"
                                                                                 : "border-[color:var(--app-border)]/40 hover:border-orange-500/50"
@@ -3081,11 +3099,16 @@ export default function OwnerLayout() {
                                                                                 : "z-1"
                                                                             }`}
                                                                         style={{
-                                                                            minHeight: `${Math.max(124, Math.round(140 * (tableZoom / 100)))}px`,
-                                                                            fontSize: `${Math.max(10, Math.round(12 * (tableZoom / 100)))}px`,
+                                                                            minHeight: `${Math.round(136 * zoomScale)}px`,
+                                                                            padding: `${Math.max(5, Math.round(12 * zoomScale))}px`,
+                                                                            borderRadius: `${Math.max(6, Math.round(12 * zoomScale))}px`,
+                                                                            fontSize: `${Math.max(7, Math.round(12 * zoomScale))}px`,
                                                                         }}
                                                                     >
-                                                                        <div className="flex h-full flex-col justify-between gap-2 min-w-0">
+                                                                        <div
+                                                                            className="flex h-full flex-col justify-between min-w-0"
+                                                                            style={{ gap: `${scaledGapPx}px` }}
+                                                                        >
                                                                             {/* Row 1 — Table Identity */}
                                                                             <div className="flex items-center justify-between gap-1.5 min-w-0">
                                                                                 <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -3096,7 +3119,8 @@ export default function OwnerLayout() {
                                                                                         />
                                                                                     )}
                                                                                     <p
-                                                                                        className="truncate font-extrabold leading-tight text-[color:var(--app-text)] text-base sm:text-lg"
+                                                                                        className="truncate font-extrabold leading-tight text-[color:var(--app-text)]"
+                                                                                        style={{ fontSize: `${scaledLabelPx}px` }}
                                                                                         title={`Table ${tableLabel}`}
                                                                                     >
                                                                                         {tableLabel}
@@ -3123,7 +3147,11 @@ export default function OwnerLayout() {
                                                                                                 setOpenMoreTableKey("");
                                                                                                 setReceiptActionError("");
                                                                                             }}
-                                                                                            className="theme-table-meta-pill rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none transition hover:opacity-90 shrink-0"
+                                                                                            className="theme-table-meta-pill rounded-full font-bold leading-none transition hover:opacity-90 shrink-0"
+                                                                                            style={{
+                                                                                                fontSize: `${scaledMetaPx}px`,
+                                                                                                padding: `${Math.max(2, Math.round(2 * zoomScale))}px ${Math.max(4, Math.round(6 * zoomScale))}px`,
+                                                                                            }}
                                                                                             title={`Show orders for table ${tableLabel}`}
                                                                                         >
                                                                                             {table.activeOrderCount || activeOrders.length || 0} ord
@@ -3150,7 +3178,7 @@ export default function OwnerLayout() {
                                                                                         title={`Actions for Table ${tableLabel}`}
                                                                                         aria-label={`Table ${tableLabel} actions`}
                                                                                     >
-                                                                                        <MoreHorizontal size={14} />
+                                                                                        <MoreHorizontal size={scaledMoreIconPx} />
                                                                                     </button>
                                                                                 </div>
                                                                             </div>
@@ -3158,7 +3186,11 @@ export default function OwnerLayout() {
                                                                             {/* Row 2 — Table Status */}
                                                                             <div className="flex items-center gap-1.5 min-w-0">
                                                                                 <span
-                                                                                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold truncate ${tableCardBadge.className}`}
+                                                                                    className={`inline-flex items-center gap-1 rounded-full font-bold truncate ${tableCardBadge.className}`}
+                                                                                    style={{
+                                                                                        fontSize: `${scaledMetaPx}px`,
+                                                                                        padding: `${Math.max(1, Math.round(2 * zoomScale))}px ${Math.max(5, Math.round(8 * zoomScale))}px`,
+                                                                                    }}
                                                                                 >
                                                                                     <span className="h-1.5 w-1.5 rounded-full bg-current shrink-0" />
                                                                                     <span className="truncate">{tableCardBadge.label}</span>
@@ -3169,12 +3201,15 @@ export default function OwnerLayout() {
                                                                             {(table.isOccupied || activeOrders.length > 0 || showLongOccupancyAlert || table.activeReservation || table.upcomingReservation) && (
                                                                                 <div className="flex flex-col gap-1 min-w-0">
                                                                                     {(table.isOccupied || activeOrders.length > 0) && (
-                                                                                        <div className="flex items-center justify-between gap-1 text-[10px] min-w-0">
+                                                                                        <div
+                                                                                            className="flex items-center justify-between gap-1 min-w-0"
+                                                                                            style={{ fontSize: `${scaledMetaPx}px` }}
+                                                                                        >
                                                                                             <span
                                                                                                 className="inline-flex items-center gap-1 font-semibold theme-muted truncate"
                                                                                                 title={`Occupied duration: ${occupiedFor || "just now"}`}
                                                                                             >
-                                                                                                <Clock size={11} className="shrink-0" />
+                                                                                                <Clock size={scaledIconPx} className="shrink-0" />
                                                                                                 <span className="truncate">{occupiedFor || "just now"}</span>
                                                                                             </span>
                                                                                         </div>
@@ -3192,11 +3227,15 @@ export default function OwnerLayout() {
                                                                                                     occupiedFor,
                                                                                                 });
                                                                                             }}
-                                                                                            className="w-full inline-flex items-center justify-between gap-1 rounded-lg border border-red-500/35 bg-red-500/10 px-2 py-1 text-[10px] font-bold text-red-600 dark:text-red-400 hover:bg-red-500/15 transition cursor-pointer min-w-0"
+                                                                                            className="w-full inline-flex items-center justify-between gap-1 rounded-lg border border-red-500/35 bg-red-500/10 font-bold text-red-600 dark:text-red-400 hover:bg-red-500/15 transition cursor-pointer min-w-0"
+                                                                                            style={{
+                                                                                                fontSize: `${scaledMetaPx}px`,
+                                                                                                padding: `${Math.max(2, Math.round(4 * zoomScale))}px ${Math.max(4, Math.round(8 * zoomScale))}px`,
+                                                                                            }}
                                                                                             aria-label={`Long Occupancy Alert for Table ${tableLabel}`}
                                                                                         >
                                                                                             <span className="inline-flex items-center gap-1 truncate">
-                                                                                                <AlertTriangle size={11} className="shrink-0" />
+                                                                                                <AlertTriangle size={scaledIconPx} className="shrink-0" />
                                                                                                 <span className="truncate">Long Occupancy</span>
                                                                                             </span>
                                                                                             {occupiedFor && <span className="font-mono shrink-0">{occupiedFor}</span>}
@@ -3204,7 +3243,10 @@ export default function OwnerLayout() {
                                                                                     )}
 
                                                                                     {(table.activeReservation || table.upcomingReservation) && !table.isOccupied && (
-                                                                                        <p className="text-[10px] font-semibold text-purple-600 dark:text-purple-300 truncate">
+                                                                                        <p
+                                                                                            className="font-semibold text-purple-600 dark:text-purple-300 truncate"
+                                                                                            style={{ fontSize: `${scaledMetaPx}px` }}
+                                                                                        >
                                                                                             {(table.activeReservation || table.upcomingReservation).customerName}
                                                                                         </p>
                                                                                     )}
@@ -3224,20 +3266,28 @@ export default function OwnerLayout() {
                                                                                             )
                                                                                         }
                                                                                         onClick={(event) => openStaffSelector(event)}
-                                                                                        className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15 transition max-w-full min-w-0 cursor-grab"
+                                                                                        className="inline-flex items-center gap-1.5 rounded-md font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15 transition max-w-full min-w-0 cursor-grab"
+                                                                                        style={{
+                                                                                            fontSize: `${scaledMetaPx}px`,
+                                                                                            padding: `${Math.max(1, Math.round(2 * zoomScale))}px ${Math.max(4, Math.round(6 * zoomScale))}px`,
+                                                                                        }}
                                                                                         title={`Assigned: ${assignedStaffLabel}`}
                                                                                     >
-                                                                                        <User size={11} className="shrink-0" />
+                                                                                        <User size={scaledIconPx} className="shrink-0" />
                                                                                         <span className="truncate">{getStaffName(assignedStaff)}</span>
                                                                                     </button>
                                                                                 ) : (
                                                                                     <button
                                                                                         type="button"
                                                                                         onClick={(event) => openStaffSelector(event)}
-                                                                                        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium theme-muted hover:bg-black/5 dark:hover:bg-white/5 transition max-w-full min-w-0 cursor-pointer"
+                                                                                        className="inline-flex items-center gap-1 rounded-md font-medium theme-muted hover:bg-black/5 dark:hover:bg-white/5 transition max-w-full min-w-0 cursor-pointer"
+                                                                                        style={{
+                                                                                            fontSize: `${scaledMetaPx}px`,
+                                                                                            padding: `${Math.max(1, Math.round(2 * zoomScale))}px ${Math.max(4, Math.round(6 * zoomScale))}px`,
+                                                                                        }}
                                                                                         title={`Assign server for Table ${tableLabel}`}
                                                                                     >
-                                                                                        <User size={11} className="shrink-0 opacity-70" />
+                                                                                        <User size={scaledIconPx} className="shrink-0 opacity-70" />
                                                                                         <span className="truncate">Unassigned</span>
                                                                                     </button>
                                                                                 )}

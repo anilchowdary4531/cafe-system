@@ -268,4 +268,85 @@ describe("OwnerLayout (/owner) — Long Occupancy Alert Indicator & Actions", ()
     fireEvent.click(t2MenuBtn);
     expect(await screen.findByText("6 Seats")).toBeInTheDocument();
   });
+
+  it("proportionally scales table card dimensions, typography, and grid spacing on Zoom Out, Zoom In, and Reset", async () => {
+    localStorage.removeItem("owner_table_zoom_level");
+    const tables = [
+      {
+        id: 31,
+        key: "31",
+        assignmentKey: "table-id-31",
+        tableNo: "T1",
+        seats: 4,
+        groupName: "Main Hall",
+        isActive: true,
+        isOccupied: true,
+        activeOrders: [{ id: 1, orderNo: "ORD-1", status: "PLACED", total: 100 }],
+      },
+    ];
+
+    axios.get.mockImplementation((url) => {
+      if (url.includes("/tables")) return Promise.resolve({ data: tables });
+      if (url.includes("/staff")) return Promise.resolve({ data: { staff: [] } });
+      if (url.includes("/notifications")) return Promise.resolve({ data: { notifications: [], unreadCount: 0 } });
+      return Promise.resolve({ data: {} });
+    });
+
+    const { container } = render(
+      <MemoryRouter initialEntries={["/owner"]}>
+        <OwnerLayout />
+      </MemoryRouter>
+    );
+
+    const zoomOutBtn = await screen.findByRole("button", { name: "Zoom Out" });
+    const zoomInBtn = screen.getByRole("button", { name: "Zoom In" });
+    const zoomValue = screen.getByTestId("table-zoom-value");
+    const grid = screen.getByTestId("table-grid-Main Hall");
+    const card = container.querySelector('[data-table-card="true"]');
+
+    // 100% baseline
+    expect(zoomValue).toHaveTextContent("100%");
+    expect(card.style.minHeight).toBe("136px");
+    expect(card.style.padding).toBe("12px");
+    expect(grid.style.gridTemplateColumns).toContain("170px");
+
+    // 90%
+    fireEvent.click(zoomOutBtn);
+    expect(zoomValue).toHaveTextContent("90%");
+    expect(card.style.minHeight).toBe("122px");
+    expect(card.style.padding).toBe("11px");
+    expect(grid.style.gridTemplateColumns).toContain("153px");
+
+    // 80%
+    fireEvent.click(zoomOutBtn);
+    expect(zoomValue).toHaveTextContent("80%");
+    expect(card.style.minHeight).toBe("109px");
+    expect(card.style.padding).toBe("10px");
+    expect(grid.style.gridTemplateColumns).toContain("136px");
+
+    // 60% (two more clicks)
+    fireEvent.click(zoomOutBtn);
+    fireEvent.click(zoomOutBtn);
+    expect(zoomValue).toHaveTextContent("60%");
+    expect(card.style.minHeight).toBe("82px");
+    expect(card.style.padding).toBe("7px");
+    expect(grid.style.gridTemplateColumns).toContain("102px");
+
+    // Clamp at 50%
+    fireEvent.click(zoomOutBtn);
+    expect(zoomValue).toHaveTextContent("50%");
+    expect(zoomOutBtn).toBeDisabled();
+
+    // Zoom In reverses scaling (50% -> 60%)
+    fireEvent.click(zoomInBtn);
+    expect(zoomValue).toHaveTextContent("60%");
+    expect(card.style.minHeight).toBe("82px");
+
+    // Reset restores 100%
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(zoomValue).toHaveTextContent("100%");
+    expect(card.style.minHeight).toBe("136px");
+    expect(card.style.padding).toBe("12px");
+    expect(grid.style.gridTemplateColumns).toContain("170px");
+  });
 });
