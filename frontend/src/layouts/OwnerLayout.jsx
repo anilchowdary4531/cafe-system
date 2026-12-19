@@ -63,7 +63,7 @@ import { resolveRestaurantName, resolveAuthoritativeRestaurantId } from "../util
 import BrandLogo from "../components/BrandLogo";
 import Footer from "../components/Footer";
 import { useAuth } from "../context/AuthContext";
-import { resolveEffectiveStaffRole, isServerStaff, isSeniorChef } from "../utils/staffRole";
+import { resolveEffectiveStaffRole, isServerStaff, isServerDesignation, isSeniorChef } from "../utils/staffRole";
 import { showToast } from "../utils/toast";
 import tiffzyLogo from "../assets/tiffzy-logo.png";
 import NewOrderPopup from "../components/NewOrderPopup";
@@ -800,6 +800,7 @@ export default function OwnerLayout() {
     const [staffOverview, setStaffOverview] = useState({
         loading: true,
         users: [],
+        allUsers: [],
     });
     const [tableAssignments, setTableAssignments] = useState({});
     const [assignmentsHydrated, setAssignmentsHydrated] = useState(false);
@@ -1547,10 +1548,8 @@ export default function OwnerLayout() {
                     });
                 }
 
-                const users = allUsers
-                    .filter(
-                        (staffUser) => staffUser && Boolean(staffUser.isActive !== false)
-                    )
+                const normalizedAllUsers = allUsers
+                    .filter(Boolean)
                     .map((staffUser, index) => ({
                         ...staffUser,
                         key: staffUser?.id || `staff-${index}`,
@@ -1561,9 +1560,14 @@ export default function OwnerLayout() {
                         })
                     );
 
+                const users = normalizedAllUsers.filter(
+                    (staffUser) => Boolean(staffUser.isActive !== false)
+                );
+
                 setStaffOverview({
                     loading: false,
                     users,
+                    allUsers: normalizedAllUsers,
                 });
             } catch (err) {
                 if (!mounted) return;
@@ -1612,6 +1616,27 @@ export default function OwnerLayout() {
     const eligibleServers = useMemo(() => {
         return (staffOverview.users || []).filter((staffUser) => isServerStaff(staffUser));
     }, [staffOverview.users]);
+
+    // Include all restaurant servers (active + inactive) for the navbar Server Management dropdown
+    const allRestaurantServers = useMemo(() => {
+        const source = Array.isArray(staffOverview.allUsers) && staffOverview.allUsers.length > 0
+            ? staffOverview.allUsers
+            : staffOverview.users || [];
+        const assignedIds = new Set(
+            (tableOverview.tables || [])
+                .map((t) => String(t?.assignedWaiterId || t?.activeSession?.waiterId || "").trim())
+                .filter(Boolean)
+        );
+        return source.filter((staffUser) => {
+            if (!staffUser) return false;
+            if (assignedIds.has(String(staffUser.id))) return true;
+            if (isServerDesignation(staffUser.designation || staffUser.staffDesignation || staffUser.jobTitle, staffUser.role)) {
+                return true;
+            }
+            const eff = resolveEffectiveStaffRole(staffUser.role, staffUser.designation || staffUser.staffDesignation);
+            return eff === "WAITER" || eff === "STEWARD" || (eff === "STAFF" && !staffUser.designation);
+        });
+    }, [staffOverview.allUsers, staffOverview.users, tableOverview.tables]);
 
     const tableOccupiedByKey = useMemo(() => {
         const map = new Map();
@@ -2627,7 +2652,7 @@ export default function OwnerLayout() {
                 {isDashboardRoute && (
                     <header
                         ref={dashboardHeaderRef}
-                        className="theme-nav border-b px-2 py-2 sm:px-3"
+                        className="theme-nav relative z-40 border-b px-2 py-2 sm:px-3"
                     >
                         <div className="flex items-center justify-between gap-3">
                             {/* Left */}
@@ -2698,7 +2723,7 @@ export default function OwnerLayout() {
                                     </button>
                                 )}
                                 <ServerAssignmentQuickView
-                                    servers={eligibleServers}
+                                    servers={allRestaurantServers}
                                     tables={tableOverview.tables}
                                     tableAssignments={tableAssignments}
                                     loading={staffOverview.loading}
@@ -3187,13 +3212,16 @@ export default function OwnerLayout() {
                                                                             <div className="flex items-center gap-1.5 min-w-0">
                                                                                 <span
                                                                                     className={`inline-flex items-center gap-1 rounded-full font-bold truncate ${tableCardBadge.className}`}
+                                                                                    title={tableCardBadge.label}
                                                                                     style={{
                                                                                         fontSize: `${scaledMetaPx}px`,
                                                                                         padding: `${Math.max(1, Math.round(2 * zoomScale))}px ${Math.max(5, Math.round(8 * zoomScale))}px`,
                                                                                     }}
                                                                                 >
                                                                                     <span className="h-1.5 w-1.5 rounded-full bg-current shrink-0" />
-                                                                                    <span className="truncate">{tableCardBadge.label}</span>
+                                                                                    {tableCardBadge.label !== "Running" && (
+                                                                                        <span className="truncate">{tableCardBadge.label}</span>
+                                                                                    )}
                                                                                 </span>
                                                                             </div>
 
@@ -3254,7 +3282,7 @@ export default function OwnerLayout() {
                                                                             )}
 
                                                                             {/* Row 4 — Server Assignment */}
-                                                                            <div className="flex items-center justify-between gap-1 pt-1 border-t border-[color:var(--app-border)]/25 min-w-0">
+                                                                            <div className="flex items-center justify-between gap-1 pt-1 border-t border-[color:var(--app-border)]/25 min-w-0 shrink-0">
                                                                                 {assignedStaff ? (
                                                                                     <button
                                                                                         type="button"
@@ -3268,7 +3296,7 @@ export default function OwnerLayout() {
                                                                                         onClick={(event) => openStaffSelector(event)}
                                                                                         className="inline-flex items-center gap-1.5 rounded-md font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15 transition max-w-full min-w-0 cursor-grab"
                                                                                         style={{
-                                                                                            fontSize: `${scaledMetaPx}px`,
+                                                                                            fontSize: `${Math.max(8, scaledMetaPx)}px`,
                                                                                             padding: `${Math.max(1, Math.round(2 * zoomScale))}px ${Math.max(4, Math.round(6 * zoomScale))}px`,
                                                                                         }}
                                                                                         title={`Assigned: ${assignedStaffLabel}`}
@@ -3282,7 +3310,7 @@ export default function OwnerLayout() {
                                                                                         onClick={(event) => openStaffSelector(event)}
                                                                                         className="inline-flex items-center gap-1 rounded-md font-medium theme-muted hover:bg-black/5 dark:hover:bg-white/5 transition max-w-full min-w-0 cursor-pointer"
                                                                                         style={{
-                                                                                            fontSize: `${scaledMetaPx}px`,
+                                                                                            fontSize: `${Math.max(8, scaledMetaPx)}px`,
                                                                                             padding: `${Math.max(1, Math.round(2 * zoomScale))}px ${Math.max(4, Math.round(6 * zoomScale))}px`,
                                                                                         }}
                                                                                         title={`Assign server for Table ${tableLabel}`}
