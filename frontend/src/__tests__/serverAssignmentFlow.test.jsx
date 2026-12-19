@@ -164,7 +164,7 @@ describe("OwnerLayout — Server Assignment, Table Mapping & Display Audit", () 
         });
 
         const addServerBtn = screen.getByTitle(/Assign server for Table 1/i);
-        expect(addServerBtn).toHaveTextContent("+ Server");
+        expect(addServerBtn).toHaveTextContent("Unassigned");
     });
 
     it("2. Assigned Table 2 displays server badge with correct server name and replaces '+ Server'", async () => {

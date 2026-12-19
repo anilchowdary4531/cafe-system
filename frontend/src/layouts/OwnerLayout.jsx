@@ -614,6 +614,13 @@ const resolveTableState = (table, printedTableKeys = new Set()) => {
         return TABLE_STATE_KEYS.CLEANING;
     }
 
+    if (table?.isBlocked || String(table?.status || "").toUpperCase() === "BLOCKED") {
+        return {
+            label: "Blocked",
+            className: "bg-slate-500/20 text-slate-600 dark:text-slate-300 border border-slate-500/40",
+        };
+    }
+
     const activeOrders = Array.isArray(table?.activeOrders) ? table.activeOrders : [];
     if (activeOrders.length > 0) {
         const assignmentKey = String(table?.assignmentKey || table?.key || "");
@@ -666,6 +673,13 @@ const resolveTableCardBadge = (table, tableStateKey, printedTableKeys) => {
         return {
             label: "Cleaning",
             className: "bg-amber-500/20 text-amber-600 dark:text-amber-300 border border-amber-500/40 animate-pulse",
+        };
+    }
+
+    if (table?.isBlocked || String(table?.status || "").toUpperCase() === "BLOCKED") {
+        return {
+            label: "Blocked",
+            className: "bg-slate-500/20 text-slate-600 dark:text-slate-300 border border-slate-500/40",
         };
     }
 
@@ -1927,7 +1941,14 @@ export default function OwnerLayout() {
 
         const tableNoLabel = table?.tableNo || table?.label || "this table";
 
-        const activeOrders = Array.isArray(table?.activeOrders) ? table.activeOrders : [];
+        if (table?.isBlocked || String(table?.status || "").toUpperCase() === "BLOCKED") {
+        return {
+            label: "Blocked",
+            className: "bg-slate-500/20 text-slate-600 dark:text-slate-300 border border-slate-500/40",
+        };
+    }
+
+    const activeOrders = Array.isArray(table?.activeOrders) ? table.activeOrders : [];
         const hasUnpaidOrders = activeOrders.some((o) => {
             const payStatus = String(o?.paymentStatus || o?.payment_status || "PENDING").toUpperCase();
             return payStatus !== "PAID" && payStatus !== "SUCCESS";
@@ -2280,7 +2301,14 @@ export default function OwnerLayout() {
 
     const stripOnlineOrders = useMemo(() => {
         const rows = tableOverview.tables.flatMap((table) => {
-            const activeOrders = Array.isArray(table?.activeOrders) ? table.activeOrders : [];
+            if (table?.isBlocked || String(table?.status || "").toUpperCase() === "BLOCKED") {
+        return {
+            label: "Blocked",
+            className: "bg-slate-500/20 text-slate-600 dark:text-slate-300 border border-slate-500/40",
+        };
+    }
+
+    const activeOrders = Array.isArray(table?.activeOrders) ? table.activeOrders : [];
             return activeOrders.map((order) => ({
                 ...order,
                 restaurantId: order?.restaurantId || table?.restaurantId || restaurantId || null,
@@ -2926,8 +2954,8 @@ export default function OwnerLayout() {
                                                                 isDashboardRoute
                                                                     ? {
                                                                         gridTemplateColumns: `repeat(auto-fill, minmax(${Math.max(
-                                                                            50,
-                                                                            Math.round(130 * (tableZoom / 100))
+                                                                            155,
+                                                                            Math.round(175 * (tableZoom / 100))
                                                                         )}px, 1fr))`,
                                                                     }
                                                                     : undefined
@@ -3044,70 +3072,39 @@ export default function OwnerLayout() {
                                                                                 ? ` - Managed by ${assignedStaffLabel}`
                                                                                 : ""
                                                                             }`}
-                                                                        className={`theme-table-box cursor-pointer relative w-full aspect-square flex flex-col justify-between rounded-xl p-2 sm:p-2.5 text-xs transition-all duration-200 state-${tableStateClassToken} ${table.isOccupied ? "is-occupied" : ""
+                                                                        className={`theme-table-box cursor-pointer relative w-full flex flex-col justify-between rounded-xl border p-3 text-xs transition-all duration-150 state-${tableStateClassToken} ${table.isOccupied ? "is-occupied" : ""
                                                                             } ${showLongOccupancyAlert
-                                                                                ? "ring-2 ring-red-500/70 border-red-500/70 bg-red-500/[0.04]"
-                                                                                : ""
+                                                                                ? "border-red-500/60 bg-red-500/[0.03]"
+                                                                                : "border-[color:var(--app-border)]/40 hover:border-orange-500/50"
                                                                             } ${isDropTarget ? "is-drop-target" : ""} ${hasAnyPopoverOpen
                                                                                 ? "z-[50] shadow-xl ring-2 ring-amber-500/50 !transform-none"
-                                                                                : "hover:-translate-y-0.5 z-1"
+                                                                                : "z-1"
                                                                             }`}
                                                                         style={{
-                                                                            minHeight: `${Math.max(70, Math.round(110 * (tableZoom / 100)))}px`,
-                                                                            fontSize: `${Math.max(9, Math.round(12 * (tableZoom / 100)))}px`,
+                                                                            minHeight: `${Math.max(124, Math.round(140 * (tableZoom / 100)))}px`,
+                                                                            fontSize: `${Math.max(10, Math.round(12 * (tableZoom / 100)))}px`,
                                                                         }}
                                                                     >
-                                                                        <div className="flex h-full flex-col justify-between">
-                                                                            {/* Card Header: Table Number / Name + Actions */}
-                                                                            <div className="flex items-start justify-between gap-1">
-                                                                                <div className="min-w-0 flex-1">
-                                                                                    <div className="flex items-center gap-1.5 min-w-0">
-                                                                                        {showLongOccupancyAlert && (
-                                                                                            <span
-                                                                                                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-red-500 animate-pulse shadow-xs shadow-red-500/60"
-                                                                                                title="Long Occupancy Alert (> 90m)"
-                                                                                            />
-                                                                                        )}
-                                                                                        <p
-                                                                                            className="truncate font-extrabold leading-tight text-[color:var(--app-text)]"
-                                                                                            title={`Table ${tableLabel}`}
-                                                                                            style={{
-                                                                                                fontSize: `${Math.max(
-                                                                                                    11,
-                                                                                                    tableLabel.length > 6
-                                                                                                        ? Math.round(13 * (tableZoom / 100))
-                                                                                                        : tableLabel.length > 4
-                                                                                                            ? Math.round(16 * (tableZoom / 100))
-                                                                                                            : Math.round(19 * (tableZoom / 100))
-                                                                                                )}px`,
-                                                                                            }}
-                                                                                        >
-                                                                                            {tableLabel}
-                                                                                        </p>
-                                                                                    </div>
+                                                                        <div className="flex h-full flex-col justify-between gap-2 min-w-0">
+                                                                            {/* Row 1 — Table Identity */}
+                                                                            <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                                                                <div className="flex items-center gap-1.5 min-w-0 flex-1">
                                                                                     {showLongOccupancyAlert && (
-                                                                                        <button
-                                                                                            type="button"
-                                                                                            onClick={(event) => {
-                                                                                                event.stopPropagation();
-                                                                                                setOccupancyAlertError("");
-                                                                                                setOccupancyAlertTarget({
-                                                                                                    ...table,
-                                                                                                    occupiedMinutes,
-                                                                                                    occupiedFor,
-                                                                                                });
-                                                                                            }}
-                                                                                            className="mt-1 inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wide text-red-500 hover:bg-red-500/25 transition cursor-pointer"
-                                                                                            aria-label={`Long Occupancy Alert for Table ${tableLabel}`}
-                                                                                        >
-                                                                                            <span>LONG OCCUPANCY</span>
-                                                                                            {occupiedFor && <span className="font-mono">• {occupiedFor}</span>}
-                                                                                        </button>
+                                                                                        <span
+                                                                                            className="inline-block h-2 w-2 shrink-0 rounded-full bg-red-500 animate-pulse"
+                                                                                            title="Long Occupancy Alert (> 90m)"
+                                                                                        />
                                                                                     )}
+                                                                                    <p
+                                                                                        className="truncate font-extrabold leading-tight text-[color:var(--app-text)] text-base sm:text-lg"
+                                                                                        title={`Table ${tableLabel}`}
+                                                                                    >
+                                                                                        {tableLabel}
+                                                                                    </p>
                                                                                 </div>
 
                                                                                 <div className="flex items-center gap-1 shrink-0">
-                                                                                    {table.isOccupied && (
+                                                                                    {(table.isOccupied || activeOrders.length > 0) && (
                                                                                         <button
                                                                                             type="button"
                                                                                             onClick={(event) => {
@@ -3126,10 +3123,10 @@ export default function OwnerLayout() {
                                                                                                 setOpenMoreTableKey("");
                                                                                                 setReceiptActionError("");
                                                                                             }}
-                                                                                            className="theme-table-meta-pill rounded-full px-1.5 py-0.5 text-[9px] sm:text-[10px] font-bold leading-none transition hover:opacity-90 shrink-0"
+                                                                                            className="theme-table-meta-pill rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none transition hover:opacity-90 shrink-0"
                                                                                             title={`Show orders for table ${tableLabel}`}
                                                                                         >
-                                                                                            {table.activeOrderCount || 0} ord
+                                                                                            {table.activeOrderCount || activeOrders.length || 0} ord
                                                                                         </button>
                                                                                     )}
                                                                                     <button
@@ -3158,34 +3155,64 @@ export default function OwnerLayout() {
                                                                                 </div>
                                                                             </div>
 
-                                                                            {/* Card Center: Table Status Badge & Seats Indicator (ALWAYS VISIBLE!) */}
-                                                                            <div className="my-auto flex flex-col gap-1 py-0.5">
-                                                                                <div className="flex items-center gap-1 flex-wrap">
-                                                                                    <span
-                                                                                        className={`inline-flex items-center gap-1 rounded-full px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-bold ${tableCardBadge.className}`}
-                                                                                    >
-                                                                                        <span className="h-1.5 w-1.5 rounded-full bg-current shrink-0" />
-                                                                                        <span>{tableCardBadge.label}</span>
-                                                                                    </span>
-
-                                                                                    <span
-                                                                                        className="inline-flex items-center gap-0.5 text-[9px] sm:text-[10px] font-semibold theme-muted"
-                                                                                        title={`${table.seats || 4} seats capacity`}
-                                                                                    >
-                                                                                        <Users size={10} className="shrink-0" />
-                                                                                        <span>{table.seats || 4} seats</span>
-                                                                                    </span>
-                                                                                </div>
-
-                                                                                {(table.activeReservation || table.upcomingReservation) && (
-                                                                                    <p className="text-[9px] font-bold text-purple-600 dark:text-purple-300 truncate">
-                                                                                        {(table.activeReservation || table.upcomingReservation).customerName}
-                                                                                    </p>
-                                                                                )}
+                                                                            {/* Row 2 — Table Status */}
+                                                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                                                <span
+                                                                                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold truncate ${tableCardBadge.className}`}
+                                                                                >
+                                                                                    <span className="h-1.5 w-1.5 rounded-full bg-current shrink-0" />
+                                                                                    <span className="truncate">{tableCardBadge.label}</span>
+                                                                                </span>
                                                                             </div>
 
-                                                                            {/* Card Footer: Assigned Server or Free State Indicator */}
-                                                                            <div className="flex items-center justify-between gap-1 text-[9px] sm:text-[10px] pt-0.5">
+                                                                            {/* Row 3 — Occupancy Information */}
+                                                                            {(table.isOccupied || activeOrders.length > 0 || showLongOccupancyAlert || table.activeReservation || table.upcomingReservation) && (
+                                                                                <div className="flex flex-col gap-1 min-w-0">
+                                                                                    {(table.isOccupied || activeOrders.length > 0) && (
+                                                                                        <div className="flex items-center justify-between gap-1 text-[10px] min-w-0">
+                                                                                            <span
+                                                                                                className="inline-flex items-center gap-1 font-semibold theme-muted truncate"
+                                                                                                title={`Occupied duration: ${occupiedFor || "just now"}`}
+                                                                                            >
+                                                                                                <Clock size={11} className="shrink-0" />
+                                                                                                <span className="truncate">{occupiedFor || "just now"}</span>
+                                                                                            </span>
+                                                                                        </div>
+                                                                                    )}
+
+                                                                                    {showLongOccupancyAlert && (
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={(event) => {
+                                                                                                event.stopPropagation();
+                                                                                                setOccupancyAlertError("");
+                                                                                                setOccupancyAlertTarget({
+                                                                                                    ...table,
+                                                                                                    occupiedMinutes,
+                                                                                                    occupiedFor,
+                                                                                                });
+                                                                                            }}
+                                                                                            className="w-full inline-flex items-center justify-between gap-1 rounded-lg border border-red-500/35 bg-red-500/10 px-2 py-1 text-[10px] font-bold text-red-600 dark:text-red-400 hover:bg-red-500/15 transition cursor-pointer min-w-0"
+                                                                                            aria-label={`Long Occupancy Alert for Table ${tableLabel}`}
+                                                                                        >
+                                                                                            <span className="inline-flex items-center gap-1 truncate">
+                                                                                                <AlertTriangle size={11} className="shrink-0" />
+                                                                                                <span className="truncate">Long Occupancy</span>
+                                                                                            </span>
+                                                                                            {occupiedFor && <span className="font-mono shrink-0">{occupiedFor}</span>}
+                                                                                        </button>
+                                                                                    )}
+
+                                                                                    {(table.activeReservation || table.upcomingReservation) && !table.isOccupied && (
+                                                                                        <p className="text-[10px] font-semibold text-purple-600 dark:text-purple-300 truncate">
+                                                                                            {(table.activeReservation || table.upcomingReservation).customerName}
+                                                                                        </p>
+                                                                                    )}
+                                                                                </div>
+                                                                            )}
+
+                                                                            {/* Row 4 — Server Assignment */}
+                                                                            <div className="flex items-center justify-between gap-1 pt-1 border-t border-[color:var(--app-border)]/25 min-w-0">
                                                                                 {assignedStaff ? (
                                                                                     <button
                                                                                         type="button"
@@ -3197,64 +3224,25 @@ export default function OwnerLayout() {
                                                                                             )
                                                                                         }
                                                                                         onClick={(event) => openStaffSelector(event)}
-                                                                                        className="theme-table-staff-pill inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 transition hover:opacity-90 max-w-[100px] cursor-grab"
+                                                                                        className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15 transition max-w-full min-w-0 cursor-grab"
                                                                                         title={`Assigned: ${assignedStaffLabel}`}
                                                                                     >
-                                                                                        <span className="theme-table-staff-symbol inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-[8px] font-semibold leading-none shrink-0">
-                                                                                            {getStaffSymbol(assignedStaff, assignedStaffLabel)}
-                                                                                        </span>
+                                                                                        <User size={11} className="shrink-0" />
                                                                                         <span className="truncate">{getStaffName(assignedStaff)}</span>
                                                                                     </button>
                                                                                 ) : (
                                                                                     <button
                                                                                         type="button"
                                                                                         onClick={(event) => openStaffSelector(event)}
-                                                                                        className="theme-table-meta-pill rounded-full px-1.5 py-0.5 transition hover:opacity-90 text-[9px] theme-muted"
+                                                                                        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium theme-muted hover:bg-black/5 dark:hover:bg-white/5 transition max-w-full min-w-0 cursor-pointer"
                                                                                         title={`Assign server for Table ${tableLabel}`}
                                                                                     >
-                                                                                        + Server
+                                                                                        <User size={11} className="shrink-0 opacity-70" />
+                                                                                        <span className="truncate">Unassigned</span>
                                                                                     </button>
                                                                                 )}
-
-                                                                                {table.isOccupied ? (
-                                                                                    <span
-                                                                                        className="theme-table-time-pill inline-flex items-center rounded-full px-1.5 py-0.5 text-[9px] font-semibold shrink-0"
-                                                                                        title={`Occupied duration: ${occupiedFor || "just now"}`}
-                                                                                    >
-                                                                                        <Clock size={9} className="mr-0.5 shrink-0" />
-                                                                                        {occupiedFor || "just now"}
-                                                                                    </span>
-                                                                                ) : null}
                                                                             </div>
                                                                         </div>
-
-                                                                        {table.isOccupied && (
-                                                                            <div className="absolute -bottom-2 left-1/2 z-10 -translate-x-1/2">
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={(event) => {
-                                                                                        event.stopPropagation();
-                                                                                        setPopoverPlacementFor(
-                                                                                            "orders",
-                                                                                            assignmentKey,
-                                                                                            event
-                                                                                        );
-                                                                                        setOpenOrdersTableKey((prev) =>
-                                                                                            prev === assignmentKey
-                                                                                                ? ""
-                                                                                                : assignmentKey
-                                                                                        );
-                                                                                        setOpenStaffTableKey("");
-                                                                                        setOpenMoreTableKey("");
-                                                                                        setReceiptActionError("");
-                                                                                    }}
-                                                                                    className="theme-table-icon-btn rounded-full p-1 shadow-md transition bg-[color:var(--app-surface)] border border-[color:var(--app-border)]/50"
-                                                                                    title={`Show receipt for Table ${tableLabel}`}
-                                                                                >
-                                                                                    <Printer size={12} />
-                                                                                </button>
-                                                                            </div>
-                                                                        )}
 
                                                                         {table.isOccupied && isOrdersOpen && (
                                                                             <div
@@ -3579,16 +3567,19 @@ export default function OwnerLayout() {
                                                                             <div
                                                                                 onClick={(event) => event.stopPropagation()}
                                                                                 onMouseDown={(event) => event.stopPropagation()}
-                                                                                className={`theme-table-popover absolute ${morePopoverXClass} ${morePopoverYClass} z-[100] w-52 max-h-[min(340px,75vh)] overflow-y-auto rounded-xl p-1.5 text-[11px] shadow-2xl transition-all duration-150`}
+                                                                                className={`theme-table-popover absolute ${morePopoverXClass} ${morePopoverYClass} z-[100] w-56 max-h-[min(380px,75vh)] overflow-y-auto rounded-xl p-1.5 text-[11px] shadow-2xl transition-all duration-150`}
                                                                                 style={{ maxWidth: "calc(100vw - 32px)" }}
                                                                             >
                                                                                 {/* Header Info */}
-                                                                                <div className="flex items-center justify-between px-2 py-1 mb-1 border-b border-[color:var(--app-border)]/40 text-[10px] theme-muted font-bold uppercase">
-                                                                                    <span>Table {tableLabel}</span>
-                                                                                    <span>{table.seats || 4} Seats</span>
+                                                                                <div className="flex items-center justify-between gap-2 px-2 py-1 mb-1 border-b border-[color:var(--app-border)]/40 text-[10px] theme-muted font-bold uppercase">
+                                                                                    <span className="truncate">Table {tableLabel}</span>
+                                                                                    <span className="shrink-0">{table.seats || 4} Seats</span>
                                                                                 </div>
 
-                                                                                {/* 0. Order Food */}
+                                                                                {/* Group: Table Management */}
+                                                                                <p className="px-2 pt-1 pb-0.5 text-[9px] font-extrabold uppercase tracking-wider theme-muted">
+                                                                                    Table Management
+                                                                                </p>
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={(event) => {
@@ -3596,27 +3587,11 @@ export default function OwnerLayout() {
                                                                                         setOpenMoreTableKey("");
                                                                                         setOrderModalTable(table);
                                                                                     }}
-                                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition bg-orange-500/15 text-orange-500 hover:bg-orange-500/25 text-left cursor-pointer mb-0.5"
-                                                                                >
-                                                                                    <UtensilsCrossed size={13} className="shrink-0" />
-                                                                                    <span>Order Food</span>
-                                                                                </button>
-
-                                                                                {/* 0b. Assign Server */}
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={(event) => {
-                                                                                        event.stopPropagation();
-                                                                                        setOpenMoreTableKey("");
-                                                                                        setAssignServerModalTable(table);
-                                                                                    }}
                                                                                     className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
                                                                                 >
-                                                                                    <UserPlus size={13} className="text-emerald-500 shrink-0" />
-                                                                                    <span>{assignedStaff ? "Change Server" : "Assign Server"}</span>
+                                                                                    <Eye size={13} className="text-slate-500 shrink-0" />
+                                                                                    <span>View Table</span>
                                                                                 </button>
-
-                                                                                {/* 1. Edit Table */}
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={(event) => {
@@ -3635,8 +3610,6 @@ export default function OwnerLayout() {
                                                                                     <Edit2 size={13} className="text-amber-500 shrink-0" />
                                                                                     <span>Edit Table</span>
                                                                                 </button>
-
-                                                                                {/* 2. Copy QR Link */}
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={(event) => {
@@ -3649,20 +3622,72 @@ export default function OwnerLayout() {
                                                                                     <Link2 size={13} className="text-blue-500 shrink-0" />
                                                                                     <span>Copy QR Link</span>
                                                                                 </button>
+                                                                                {(table.isOccupied || activeOrders.length > 0) && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={(event) => {
+                                                                                            event.stopPropagation();
+                                                                                            setOpenMoreTableKey("");
+                                                                                            setMoveTableModal(table);
+                                                                                            setTargetMoveTableId("");
+                                                                                        }}
+                                                                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+                                                                                    >
+                                                                                        <Move size={13} className="text-purple-500 shrink-0" />
+                                                                                        <span>Move Table</span>
+                                                                                    </button>
+                                                                                )}
 
-                                                                                {/* 3. Move Table */}
+                                                                                {/* Group: Orders */}
+                                                                                <div className="my-1 border-t border-[color:var(--app-border)]/30" />
+                                                                                <p className="px-2 pt-0.5 pb-0.5 text-[9px] font-extrabold uppercase tracking-wider theme-muted">
+                                                                                    Orders
+                                                                                </p>
+                                                                                {(table.isOccupied || activeOrders.length > 0) && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={(event) => {
+                                                                                            event.stopPropagation();
+                                                                                            setOpenMoreTableKey("");
+                                                                                            setPopoverPlacementFor("orders", assignmentKey, event);
+                                                                                            setOpenOrdersTableKey(assignmentKey);
+                                                                                            setReceiptActionError("");
+                                                                                        }}
+                                                                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+                                                                                    >
+                                                                                        <Receipt size={13} className="text-sky-500 shrink-0" />
+                                                                                        <span>View Orders</span>
+                                                                                    </button>
+                                                                                )}
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={(event) => {
                                                                                         event.stopPropagation();
                                                                                         setOpenMoreTableKey("");
-                                                                                        setMoveTableModal(table);
-                                                                                        setTargetMoveTableId("");
+                                                                                        setOrderModalTable(table);
+                                                                                    }}
+                                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition bg-orange-500/15 text-orange-500 hover:bg-orange-500/25 text-left cursor-pointer"
+                                                                                >
+                                                                                    <UtensilsCrossed size={13} className="shrink-0" />
+                                                                                    <span>Add Order</span>
+                                                                                </button>
+
+                                                                                {/* Group: Server Management */}
+                                                                                <div className="my-1 border-t border-[color:var(--app-border)]/30" />
+                                                                                <p className="px-2 pt-0.5 pb-0.5 text-[9px] font-extrabold uppercase tracking-wider theme-muted">
+                                                                                    Server Management
+                                                                                </p>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={(event) => {
+                                                                                        event.stopPropagation();
+                                                                                        setOpenMoreTableKey("");
+                                                                                        setAssignServerModalTable(table);
                                                                                     }}
                                                                                     className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
                                                                                 >
-                                                                                    <Move size={13} className="text-purple-500 shrink-0" />
-                                                                                    <span>Move Table</span>
+                                                                                    <UserPlus size={13} className="text-emerald-500 shrink-0" />
+                                                                                    <span>{assignedStaff ? "Change Server" : "Assign Server"}</span>
                                                                                 </button>
 
                                                                                 {/* Reservation Info if present */}
@@ -3682,63 +3707,85 @@ export default function OwnerLayout() {
                                                                                     </div>
                                                                                 )}
 
-                                                                                <div className="my-1 border-t border-[color:var(--app-border)]/40" />
-
-                                                                                {/* Settle Bill if Occupied */}
-                                                                                {table.isOccupied && (
-                                                                                    <button
-                                                                                        type="button"
-                                                                                        onClick={(event) => {
-                                                                                            event.stopPropagation();
-                                                                                            setOpenMoreTableKey("");
-                                                                                            handleSettleBill(table, assignmentKey, "CASH");
-                                                                                        }}
-                                                                                        disabled={isCompletingThisTable}
-                                                                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 text-left cursor-pointer mb-1 disabled:opacity-60"
-                                                                                    >
-                                                                                        <CreditCard size={13} className="shrink-0" />
-                                                                                        <span>
-                                                                                            {isCompletingThisTable
-                                                                                                ? "Settling..."
-                                                                                                : "Settle Bill & Free"}
-                                                                                        </span>
-                                                                                    </button>
+                                                                                {/* Group: Session Management (only when active/occupied/assigned) */}
+                                                                                {(table.isOccupied || activeOrders.length > 0 || table.activeSession || assignedStaff) && (
+                                                                                    <>
+                                                                                        <div className="my-1 border-t border-[color:var(--app-border)]/30" />
+                                                                                        <p className="px-2 pt-0.5 pb-0.5 text-[9px] font-extrabold uppercase tracking-wider theme-muted">
+                                                                                            Session Management
+                                                                                        </p>
+                                                                                        {showLongOccupancyAlert && (
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                onClick={(event) => {
+                                                                                                    event.stopPropagation();
+                                                                                                    setOpenMoreTableKey("");
+                                                                                                    setOccupancyAlertError("");
+                                                                                                    setOccupancyAlertTarget({
+                                                                                                        ...table,
+                                                                                                        occupiedMinutes,
+                                                                                                        occupiedFor,
+                                                                                                    });
+                                                                                                }}
+                                                                                                className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-blue-500/10 text-blue-600 dark:text-blue-400 text-left cursor-pointer mb-0.5"
+                                                                                            >
+                                                                                                <Clock size={13} className="shrink-0" />
+                                                                                                <span>Continue Session</span>
+                                                                                            </button>
+                                                                                        )}
+                                                                                        {table.isOccupied && (
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                onClick={(event) => {
+                                                                                                    event.stopPropagation();
+                                                                                                    setOpenMoreTableKey("");
+                                                                                                    handleSettleBill(table, assignmentKey, "CASH");
+                                                                                                }}
+                                                                                                disabled={isCompletingThisTable}
+                                                                                                className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 text-left cursor-pointer mb-1 disabled:opacity-60"
+                                                                                            >
+                                                                                                <CreditCard size={13} className="shrink-0" />
+                                                                                                <span>
+                                                                                                    {isCompletingThisTable ? "Settling..." : "Settle Bill"}
+                                                                                                </span>
+                                                                                            </button>
+                                                                                        )}
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={(event) => {
+                                                                                                event.stopPropagation();
+                                                                                                setOpenMoreTableKey("");
+                                                                                                handleFreeTable(table, assignmentKey);
+                                                                                            }}
+                                                                                            disabled={isCompletingThisTable}
+                                                                                            className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 text-left cursor-pointer disabled:opacity-60"
+                                                                                        >
+                                                                                            <Unlock size={13} className="shrink-0" />
+                                                                                            <span>
+                                                                                                {isCompletingThisTable ? "Freeing..." : "Free Table"}
+                                                                                            </span>
+                                                                                        </button>
+                                                                                    </>
                                                                                 )}
 
-                                                                                {/* 4. Free Table */}
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={(event) => {
-                                                                                        event.stopPropagation();
-                                                                                        setOpenMoreTableKey("");
-                                                                                        handleFreeTable(table, assignmentKey);
-                                                                                    }}
-                                                                                    disabled={isCompletingThisTable || (!table.isOccupied && (!table.activeOrders || table.activeOrders.length === 0) && !table.activeSession && !assignedStaff)}
-                                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 text-left cursor-pointer disabled:opacity-60"
-                                                                                >
-                                                                                    <Unlock size={13} className="shrink-0" />
-                                                                                    <span>
-                                                                                        {isCompletingThisTable
-                                                                                            ? "Freeing..."
-                                                                                            : table.isOccupied || (table.activeOrders && table.activeOrders.length > 0) || table.activeSession || assignedStaff
-                                                                                                ? "Free Table"
-                                                                                                : "Table Available"}
-                                                                                    </span>
-                                                                                </button>
-
-                                                                                {/* 5. Delete Table */}
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={(event) => {
-                                                                                        event.stopPropagation();
-                                                                                        setOpenMoreTableKey("");
-                                                                                        handleDeleteTable(table);
-                                                                                    }}
-                                                                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition border border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 text-left cursor-pointer mt-1"
-                                                                                >
-                                                                                    <Trash2 size={13} className="shrink-0" />
-                                                                                    <span>Delete Table</span>
-                                                                                </button>
+                                                                                {/* Delete Table (only when available / no active session) */}
+                                                                                {!table.isOccupied && activeOrders.length === 0 && !table.activeSession && (
+                                                                                    <>
+                                                                                        <div className="my-1 border-t border-[color:var(--app-border)]/30" />
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={(event) => {
+                                                                                                event.stopPropagation();
+                                                                                                setOpenMoreTableKey("");
+                                                                                                handleDeleteTable(table);
+                                                                                            }}
+                                                                                            className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition border border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 text-left cursor-pointer"
+                                                                                        >
+                                                                                            <Trash2 size={13} className="shrink-0" />
+                                                                                            <span>Delete Table</span>
+                                                                                        </button>
+                                                                                    </>
+                                                                                )}
                                                                             </div>
                                                                         )}
                                                                     </div>

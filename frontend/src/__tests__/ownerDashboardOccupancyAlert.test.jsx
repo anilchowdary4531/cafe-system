@@ -213,4 +213,59 @@ describe("OwnerLayout (/owner) — Long Occupancy Alert Indicator & Actions", ()
       expect(screen.queryByRole("button", { name: /Long Occupancy Alert for Table B1/i })).not.toBeInTheDocument();
     });
   });
+
+  it("hides seat count on table cards and displays table name + seat capacity in the three-dot menu header", async () => {
+    const tables = [
+      {
+        id: 21,
+        key: "21",
+        assignmentKey: "table-id-21",
+        tableNo: "T1",
+        seats: 4,
+        groupName: "Main Hall",
+        isActive: true,
+        isOccupied: false,
+        activeOrders: [],
+      },
+      {
+        id: 22,
+        key: "22",
+        assignmentKey: "table-id-22",
+        tableNo: "T2",
+        seats: 6,
+        groupName: "Main Hall",
+        isActive: true,
+        isOccupied: false,
+        activeOrders: [],
+      },
+    ];
+
+    axios.get.mockImplementation((url) => {
+      if (url.includes("/tables")) return Promise.resolve({ data: tables });
+      if (url.includes("/staff")) return Promise.resolve({ data: { staff: [] } });
+      if (url.includes("/notifications")) return Promise.resolve({ data: { notifications: [], unreadCount: 0 } });
+      return Promise.resolve({ data: {} });
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/owner"]}>
+        <OwnerLayout />
+      </MemoryRouter>
+    );
+
+    const t1MenuBtn = await screen.findByRole("button", { name: /Table T1 actions/i });
+    const t2MenuBtn = await screen.findByRole("button", { name: /Table T2 actions/i });
+
+    // Seat count is NOT rendered on the table cards
+    expect(screen.queryByText("4 Seats")).not.toBeInTheDocument();
+    expect(screen.queryByText("6 Seats")).not.toBeInTheDocument();
+
+    // Open T1 three-dot menu -> shows Table T1 and 4 Seats
+    fireEvent.click(t1MenuBtn);
+    expect(await screen.findByText("4 Seats")).toBeInTheDocument();
+
+    // Open T2 three-dot menu -> shows Table T2 and 6 Seats
+    fireEvent.click(t2MenuBtn);
+    expect(await screen.findByText("6 Seats")).toBeInTheDocument();
+  });
 });
