@@ -60,6 +60,7 @@ import MenuStudio from "./pages/admin/MenuStudio";
 import OwnerTables from "./pages/admin/OwnerTables";
 import OwnerReservations from "./pages/admin/OwnerReservations";
 import OwnerKitchenLive from "./pages/admin/OwnerKitchenLive";
+import OwnerChefs from "./pages/admin/OwnerChefs";
 import OwnerAnalytics from "./pages/admin/OwnerAnalytics";
 import OwnerFinance from "./pages/admin/OwnerFinance";
 import OwnerStaff from "./pages/admin/OwnerStaff";
@@ -825,6 +826,7 @@ export default function App() {
                         <Route path="reservations" element={<OwnerReservations />} />
                         <Route path="inventory" element={<OwnerInventory />} />
                         <Route path="kitchen" element={<OwnerKitchenLive />} />
+                        <Route path="chefs" element={<OwnerChefs />} />
                         <Route path="printers" element={<PrinterSettings />} />
                         <Route path="kot-history" element={<Navigate to="/owner/kitchen?tab=live&view=history" replace />} />
                         <Route path="analytics" element={<OwnerAnalytics />} />

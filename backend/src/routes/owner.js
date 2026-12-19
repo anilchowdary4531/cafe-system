@@ -911,7 +911,6 @@ export default async function ownerRoutes(app, deps = {}) {
                 qty: true,
                 price: true,
                 total: true,
-                status: true,
               },
               orderBy: { id: "asc" },
             },

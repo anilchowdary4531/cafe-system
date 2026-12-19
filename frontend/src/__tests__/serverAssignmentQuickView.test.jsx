@@ -70,7 +70,7 @@ describe("ServerAssignmentQuickView", () => {
         );
 
         const triggerBtn = screen.getByTestId("navbar-server-assignments-btn");
-        expect(triggerBtn).toHaveAttribute("title", "Server Assignments");
+        expect(triggerBtn).toHaveAttribute("title", "Servers");
         expect(screen.queryByTestId("server-assignments-popover")).not.toBeInTheDocument();
 
         // Open panel

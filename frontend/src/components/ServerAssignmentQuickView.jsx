@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Users, X } from "lucide-react";
+import { ContactRound, Users, X } from "lucide-react";
 
 const getInitials = (name) => {
     const parts = String(name || "")
@@ -139,13 +139,13 @@ export default function ServerAssignmentQuickView({
                 className={`theme-icon-button relative shrink-0 rounded-2xl p-2.5 sm:p-3 transition cursor-pointer ${
                     isOpen ? "ring-2 ring-orange-500/60 bg-orange-500/10 text-orange-500" : ""
                 }`}
-                title="Server Assignments"
-                aria-label="Server Assignments"
+                title="Servers"
+                aria-label="Servers"
                 aria-expanded={isOpen}
                 aria-haspopup="dialog"
                 data-testid="navbar-server-assignments-btn"
             >
-                <Users size={18} />
+                <ContactRound size={18} />
             </button>
 
             {isOpen && (
