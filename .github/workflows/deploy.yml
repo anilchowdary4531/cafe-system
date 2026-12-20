@@ -127,20 +127,46 @@ jobs:
             npm install --production=false
             npx prisma generate
 
+            echo "=== Step 5a: Verifying _prisma_migrations and migration status ==="
             HAS_MIGRATIONS_TABLE=$(node -e '
               import("./src/prisma.js").then(async ({ default: prisma }) => {
                 const rows = await prisma.$queryRaw`SELECT to_regclass('\''public._prisma_migrations'\'')::text AS tbl`;
                 const hasRestaurants = await prisma.$queryRaw`SELECT to_regclass('\''public.restaurants'\'')::text AS tbl`;
-                console.log(rows[0]?.tbl && hasRestaurants[0]?.tbl ? "migrate" : "push");
+                console.log(rows[0]?.tbl && hasRestaurants[0]?.tbl ? "migrate" : "missing");
                 await prisma.$disconnect();
               });
             ')
 
-            if [ "$HAS_MIGRATIONS_TABLE" = "migrate" ]; then
-              npx prisma migrate deploy
-            else
-              npx prisma db push --skip-generate
+            if [ "$HAS_MIGRATIONS_TABLE" != "migrate" ]; then
+              echo "ERROR: public._prisma_migrations or public.restaurants is missing. Refusing automatic db push fallback."
+              exit 1
             fi
+
+            set +e
+            npx prisma migrate status
+            MIGRATE_STATUS_EXIT=$?
+            set -e
+            echo "Pre-deploy prisma migrate status exit code: $MIGRATE_STATUS_EXIT"
+
+            echo "=== Step 5b: Creating pre-migration database backup ==="
+            mkdir -p ~/db-backups
+            BACKUP_FILE=~/db-backups/tiffzy_pre_deploy_$(date +%Y%m%d_%H%M%S).sql.gz
+            PG_URI=$(node -e '
+              import("dotenv/config");
+              const raw = process.env.DATABASE_URL || "";
+              console.log(raw.split("?")[0]);
+            ')
+            if [ -n "$PG_URI" ] && command -v pg_dump >/dev/null 2>&1; then
+              pg_dump "$PG_URI" --no-owner --no-acl | gzip > "$BACKUP_FILE"
+              ls -lh "$BACKUP_FILE"
+              echo "Backup created at $BACKUP_FILE"
+            else
+              echo "WARNING: pg_dump or DATABASE_URL unavailable; skipping pre-migration dump."
+            fi
+
+            echo "=== Step 5c: Applying committed Prisma migrations ==="
+            npx prisma migrate deploy
+            npx prisma migrate status
 
             echo "=== Step 6: Restarting systemd service (tiffzy) ==="
             sudo systemctl daemon-reload 2>/dev/null || true
