@@ -168,9 +168,9 @@ describe("TABLE CLEANING STATUS CONSISTENCY SUITE", () => {
         expect(screen.getByText(/Cleaning: 4/i)).toBeInTheDocument();
         expect(screen.getByText(/Free: 5/i)).toBeInTheDocument();
 
-        // Cards: The 4 dirty tables must show "Cleaning" badge
-        const cleaningBadges = screen.getAllByText(/^Cleaning$/i);
-        expect(cleaningBadges.length).toBe(4);
+        // Cards: The 4 dirty tables must show "Cleaning Needed" status dot
+        const cleaningDots = screen.getAllByLabelText("Cleaning Needed");
+        expect(cleaningDots.length).toBe(4);
     });
 
     it("TEST 5: A cleaning table becomes Available only after Cleaner completes cleaning workflow", async () => {

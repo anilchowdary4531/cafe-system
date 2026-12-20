@@ -250,18 +250,18 @@ describe("COMPLETE FUNCTIONAL QA AUDIT: Owner Dashboard (/owner)", () => {
         await waitFor(() => {
             expect(screen.getByLabelText("Zoom In")).toBeInTheDocument();
             expect(screen.getByLabelText("Zoom Out")).toBeInTheDocument();
-            expect(screen.getByText("100%")).toBeInTheDocument();
+            expect(screen.getByText("70%")).toBeInTheDocument();
         });
 
         fireEvent.click(screen.getByLabelText("Zoom In"));
-        expect(screen.getByText("110%")).toBeInTheDocument();
+        expect(screen.getByText("80%")).toBeInTheDocument();
         expect(screen.getByText("Reset")).toBeInTheDocument();
 
         fireEvent.click(screen.getByText("Reset"));
-        expect(screen.getByText("100%")).toBeInTheDocument();
+        expect(screen.getByText("70%")).toBeInTheDocument();
 
         fireEvent.click(screen.getByLabelText("Zoom Out"));
-        expect(screen.getByText("90%")).toBeInTheDocument();
+        expect(screen.getByText("60%")).toBeInTheDocument();
     });
 
     // 6. HIDE/SHOW LIVE ORDERS PANEL
@@ -284,7 +284,7 @@ describe("COMPLETE FUNCTIONAL QA AUDIT: Owner Dashboard (/owner)", () => {
         await waitFor(() => {
             expect(screen.getByTitle("Table 1 - Free")).toBeInTheDocument();
             expect(screen.getByTitle("Table T1 - Free")).toBeInTheDocument();
-            expect(screen.getByText("Running")).toBeInTheDocument(); // TABLE1 is occupied
+            expect(screen.getAllByLabelText("Running KOT Table").length).toBeGreaterThanOrEqual(1); // TABLE1 is occupied with PREPARING KOT
         });
     });
 
@@ -430,8 +430,12 @@ describe("COMPLETE FUNCTIONAL QA AUDIT: Owner Dashboard (/owner)", () => {
         await waitFor(() => {
             expect(screen.getByText("Edit Table")).toBeInTheDocument();
             expect(screen.getByText("Copy QR Link")).toBeInTheDocument();
-            expect(screen.getByText("Move Table")).toBeInTheDocument();
             expect(screen.getByText("Delete Table")).toBeInTheDocument();
+        });
+
+        fireEvent.click(screen.getByTitle("Actions for Table TABLE1"));
+        await waitFor(() => {
+            expect(screen.getByText("Move Table")).toBeInTheDocument();
         });
     });
 

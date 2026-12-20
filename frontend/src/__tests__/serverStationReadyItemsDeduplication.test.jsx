@@ -332,7 +332,7 @@ describe("SERVER STATION READY ITEMS DEDUPLICATION & PHANTOM RECORD PREVENTION S
         expect(screen.getByText("6 Ready Item(s)")).toBeInTheDocument();
 
         // Deliver item 555 (Cold Coffee)
-        const serveButtons = screen.getAllByRole("button", { name: /Served \/ Distributed/i });
+        const serveButtons = screen.getAllByRole("button", { name: /Mark Delivered/i });
         fireEvent.click(serveButtons[0]);
 
         // API must be called with canonical KOTItem ID 555

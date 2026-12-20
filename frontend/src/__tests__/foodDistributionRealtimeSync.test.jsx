@@ -148,7 +148,7 @@ describe("FOOD DISTRIBUTION REALTIME SYNCHRONIZATION FRONTEND SUITE", () => {
         const headerBtn = await screen.findByTestId("server-ready-distribute-nav-btn");
         expect(headerBtn).toHaveTextContent("1");
         expect(screen.getByText("Butter Chicken")).toBeInTheDocument();
-        expect(screen.getByText("#KOT-501")).toBeInTheDocument();
+        expect(screen.getByText("KOT-501")).toBeInTheDocument();
         expect(screen.getByText("Table 1")).toBeInTheDocument();
     });
 
@@ -184,7 +184,7 @@ describe("FOOD DISTRIBUTION REALTIME SYNCHRONIZATION FRONTEND SUITE", () => {
             </MemoryRouter>
         );
 
-        const markServedBtn = await screen.findByRole("button", { name: /Served \/ Distributed/i });
+        const markServedBtn = await screen.findByRole("button", { name: /Mark Delivered/i });
         fireEvent.click(markServedBtn);
 
         await waitFor(() => {

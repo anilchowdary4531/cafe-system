@@ -246,7 +246,7 @@ describe("Server Station — Server Assignment & Table Management Audit", () => 
         });
 
         // Shows ticket and item details
-        expect(screen.getByText("#KOT-701")).toBeInTheDocument();
+        expect(screen.getByText("KOT-701")).toBeInTheDocument();
         expect(screen.getByText("Paneer Tikka")).toBeInTheDocument();
         expect(screen.getByText("(Extra mint sauce)")).toBeInTheDocument();
 
@@ -261,13 +261,12 @@ describe("Server Station — Server Assignment & Table Management Audit", () => 
             expect(screen.getByText(/Ready for Distribution at Kitchen Pass/i)).toBeInTheDocument();
         });
 
-        const servedBtn = screen.getByRole("button", { name: /Served \/ Distributed/i });
+        const servedBtn = screen.getByRole("button", { name: /Mark Delivered/i });
         fireEvent.click(servedBtn);
 
         await waitFor(() => {
             expect(axios.put).toHaveBeenCalledWith(
-                expect.stringContaining("/kots/701/status"),
-                expect.objectContaining({ status: "SERVED" })
+                expect.stringContaining("/api/v1/staff/food-runner-items/10/delivered")
             );
         });
     });

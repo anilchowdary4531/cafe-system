@@ -393,10 +393,10 @@ describe("Tiffzy Owner Panel — COMPLETE QA AUDIT TEST SUITE", () => {
             renderOwner();
             await waitFor(() => {
                 // Table 2 and T2 are Available
-                const availableBadges = screen.getAllByText("Available");
-                expect(availableBadges.length).toBeGreaterThanOrEqual(2);
-                // TABLE1 is Running
-                expect(screen.getByText("Running")).toBeInTheDocument();
+                const availableDots = screen.getAllByLabelText("Blank Table");
+                expect(availableDots.length).toBeGreaterThanOrEqual(2);
+                // TABLE1 is Running KOT
+                expect(screen.getAllByLabelText("Running KOT Table").length).toBeGreaterThanOrEqual(1);
             });
         });
 
@@ -410,8 +410,12 @@ describe("Tiffzy Owner Panel — COMPLETE QA AUDIT TEST SUITE", () => {
             await waitFor(() => {
                 expect(screen.getByText("Edit Table")).toBeInTheDocument();
                 expect(screen.getByText("Copy QR Link")).toBeInTheDocument();
-                expect(screen.getByText("Move Table")).toBeInTheDocument();
                 expect(screen.getByText("Delete Table")).toBeInTheDocument();
+            });
+
+            fireEvent.click(screen.getByTitle("Actions for Table TABLE1"));
+            await waitFor(() => {
+                expect(screen.getByText("Move Table")).toBeInTheDocument();
             });
         });
 
@@ -494,22 +498,22 @@ describe("Tiffzy Owner Panel — COMPLETE QA AUDIT TEST SUITE", () => {
             await waitFor(() => {
                 expect(screen.getByLabelText("Zoom In")).toBeInTheDocument();
                 expect(screen.getByLabelText("Zoom Out")).toBeInTheDocument();
-                expect(screen.getByText("100%")).toBeInTheDocument();
+                expect(screen.getByText("70%")).toBeInTheDocument();
             });
 
-            // Zoom in to 110%
+            // Zoom in to 80%
             fireEvent.click(screen.getByLabelText("Zoom In"));
-            expect(screen.getByText("110%")).toBeInTheDocument();
+            expect(screen.getByText("80%")).toBeInTheDocument();
             expect(screen.getByText("Reset")).toBeInTheDocument();
 
             // Click Reset
             fireEvent.click(screen.getByText("Reset"));
-            expect(screen.getByText("100%")).toBeInTheDocument();
+            expect(screen.getByText("70%")).toBeInTheDocument();
             expect(screen.queryByText("Reset")).not.toBeInTheDocument();
 
             // Zoom out
             fireEvent.click(screen.getByLabelText("Zoom Out"));
-            expect(screen.getByText("90%")).toBeInTheDocument();
+            expect(screen.getByText("60%")).toBeInTheDocument();
         });
 
         it("TC-AUD-08: Area 14 & 15 - Hide/Restore Live Orders Panel", async () => {

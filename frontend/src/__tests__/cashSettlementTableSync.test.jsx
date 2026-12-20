@@ -123,7 +123,7 @@ describe("Cash Settlement → Table Release State Sync", () => {
 
         await waitFor(() => {
             expect(screen.getByText("Delivered Table")).toBeInTheDocument();
-            expect(screen.getByText("Delivered")).toBeInTheDocument();
+            expect(screen.getByLabelText("Delivered Table")).toBeInTheDocument();
         });
 
         // Open Table 4 orders/receipt popover and verify unpaid PAYMENT PENDING status
@@ -163,8 +163,8 @@ describe("Cash Settlement → Table Release State Sync", () => {
 
         await waitFor(() => {
             expect(screen.getByText("Delivered Table")).toBeInTheDocument();
-            expect(screen.queryByText("Delivered")).not.toBeInTheDocument();
-            expect(screen.getByText(/Available/i)).toBeInTheDocument();
+            expect(screen.queryByLabelText("Delivered Table")).not.toBeInTheDocument();
+            expect(screen.getByLabelText("Paid Table")).toBeInTheDocument();
         });
     });
 
