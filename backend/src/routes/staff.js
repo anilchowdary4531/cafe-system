@@ -88,7 +88,15 @@ export default async function staffRoutes(app, deps = {}) {
       const formatter = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
       const [year, month, day] = formatter.format(now).split("-");
       const startOfToday = new Date(`${year}-${month}-${day}T00:00:00.000+05:30`);
-      const activeCutoff = new Date(Date.now() - 24 * 3600 * 1000);
+      const ACTIVE_LIVE_ORDER_STATUSES = [
+        "PLACED",
+        "ACCEPTED",
+        "PENDING",
+        "PREPARING",
+        "READY",
+        "READY_ESTIMATED",
+        "PARTIALLY_DELIVERED",
+      ];
 
       const where = {
         restaurantId,
@@ -99,8 +107,7 @@ export default async function staffRoutes(app, deps = {}) {
         OR: [
           { createdAt: { gte: startOfToday } },
           {
-            createdAt: { gte: activeCutoff },
-            status: { in: ["PLACED", "PREPARING", "READY", "ACCEPTED", "PENDING"] },
+            status: { in: ACTIVE_LIVE_ORDER_STATUSES },
           },
         ],
       };
@@ -128,11 +135,30 @@ export default async function staffRoutes(app, deps = {}) {
         take: 250,
       });
 
-      const enrichedOrders = orders.map((o) => ({
-        ...o,
-        tableId: o.tableSession?.tableId || o.tableSession?.table?.id ? Number(o.tableSession?.tableId || o.tableSession?.table?.id) : null,
-        section: o.tableSession?.table?.section || null,
-      }));
+      const activeStatusSet = new Set(ACTIVE_LIVE_ORDER_STATUSES);
+      const enrichedOrders = orders.map((o) => {
+        const orderStatusUpper = String(o.status || "").toUpperCase();
+        const createdMs = o.createdAt ? new Date(o.createdAt).getTime() : NaN;
+        const isCarryover =
+          Number.isFinite(createdMs) &&
+          createdMs < startOfToday.getTime() &&
+          activeStatusSet.has(orderStatusUpper);
+        const hasPrintFailure =
+          Array.isArray(o.kots) &&
+          o.kots.some(
+            (k) =>
+              k?.printStatus === "FAILED" ||
+              String(k?.status || "").toUpperCase() === "PRINT_FAILED" ||
+              Boolean(k?.printError)
+          );
+        return {
+          ...o,
+          tableId: o.tableSession?.tableId || o.tableSession?.table?.id ? Number(o.tableSession?.tableId || o.tableSession?.table?.id) : null,
+          section: o.tableSession?.table?.section || null,
+          isCarryover,
+          hasPrintFailure,
+        };
+      });
 
       return { orders: enrichedOrders };
     } catch (err) {

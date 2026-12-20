@@ -65,6 +65,14 @@ export const createKotsForOrder = async ({ prisma, tx = prisma, order, actor, id
                 return existing;
             }
         }
+    } else if (order?.id && typeof tx.kitchenOrderTicket?.findMany === "function") {
+        const existingNewKots = await tx.kitchenOrderTicket.findMany({
+            where: { restaurantId, orderId: Number(order.id), type: "NEW" },
+            include: { items: true, station: true },
+        });
+        if (existingNewKots.length > 0) {
+            return existingNewKots;
+        }
     }
 
     // 2. Fetch Order Items with Menu Item Station & Prep Time Mappings

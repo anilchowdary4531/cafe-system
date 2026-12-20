@@ -44,7 +44,7 @@ const STATUS_COLUMN_LABELS = {
     READY: "READY",
     DELIVERED: "DELIVERED",
 };
-const KOT_STATUSES = ["ALL", "PENDING", "PREPARING", "READY", "SERVED", "DELIVERED", "CANCELLED"];
+const KOT_STATUSES = ["ALL", "PENDING", "PREPARING", "READY", "SERVED", "DELIVERED", "CANCELLED", "PRINT_FAILED"];
 
 const formatCurrency = (value) => {
     const number = Number(value || 0);
@@ -320,6 +320,7 @@ export default function OwnerKitchenLive() {
         }
     };
     const [kots, setKots] = useState([]);
+    const [kotSummary, setKotSummary] = useState(null);
     const [stations, setStations] = useState([]);
     const [printers, setPrinters] = useState([]);
     const [printLogs, setPrintLogs] = useState([]);
@@ -403,12 +404,13 @@ export default function OwnerKitchenLive() {
         if (!restaurantId || isNaN(Number(restaurantId))) return;
         try {
             const [kotsRes, stationsRes] = await Promise.all([
-                api.get(`/owner/${restaurantId}/kots?scope=today`),
+                api.get(`/owner/${restaurantId}/kots?scope=today&limit=200`),
                 api.get(`/owner/${restaurantId}/stations`),
             ]);
             const kotsData = kotsRes?.data?.kots || kotsRes?.data?.data || (Array.isArray(kotsRes?.data) ? kotsRes.data : []);
             const stationsData = stationsRes?.data?.stations || stationsRes?.data?.data || (Array.isArray(stationsRes?.data) ? stationsRes.data : []);
             setKots(Array.isArray(kotsData) ? kotsData : []);
+            setKotSummary(kotsRes?.data?.summary || null);
             setStations(Array.isArray(stationsData) ? stationsData : []);
         } catch (err) {
             console.error("Failed to load KOT history & stations", err);
@@ -552,6 +554,12 @@ export default function OwnerKitchenLive() {
         loadHardwarePrinters();
         loadPrintLogs();
         loadKitchenConfig();
+
+        const reconcileId = setInterval(() => {
+            loadLiveOrders({ silent: true });
+            loadKotHistory();
+        }, 30000);
+        return () => clearInterval(reconcileId);
     }, [restaurantId]);
 
     useEffect(() => {
@@ -678,6 +686,13 @@ export default function OwnerKitchenLive() {
             loadPrintLogs();
         };
 
+        const handleReconnectSync = () => {
+            loadLiveOrders({ silent: true });
+            loadKotHistory();
+            loadPrintLogs();
+        };
+
+        socket.on("connect", handleReconnectSync);
         socket.on("order:created", onCreated);
         socket.on("order:updated", onUpdated);
         socket.on("order:cancelled", onUpdated);
@@ -699,6 +714,7 @@ export default function OwnerKitchenLive() {
         socket.on("order.status.updated", onUpdated);
         socket.on("kitchen:config_updated", handleKitchenConfigUpdated);
         return () => {
+            socket.off("connect", handleReconnectSync);
             socket.off("order:created", onCreated);
             socket.off("order:updated", onUpdated);
             socket.off("order:cancelled", onUpdated);
@@ -915,12 +931,31 @@ export default function OwnerKitchenLive() {
     // Overview Statistics (Orders vs Items kept strictly separate)
     const overviewStats = useMemo(() => {
         const totalLive = orders.length;
-        const totalKotsToday = kots.length || totalLive;
+        const todayYmd = getTodayYmd();
+        const istFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
+        const todayKotsCount =
+            typeof kotSummary?.todayCount === "number"
+                ? kotSummary.todayCount
+                : kots.filter((k) => {
+                      if (!k?.createdAt) return false;
+                      const d = new Date(k.createdAt);
+                      return !Number.isNaN(d.getTime()) && istFmt.format(d) === todayYmd;
+                  }).length;
+        const totalKotsToday = todayKotsCount;
+        const pendingCount = orders.filter((o) => normalizeStatus(o.status) === "PLACED").length;
         const preparingCount = orders.filter((o) => normalizeStatus(o.status) === "PREPARING").length;
         const readyCount = orders.filter((o) => normalizeStatus(o.status) === "READY").length;
         const partiallyDeliveredCount = orders.filter((o) => normalizeStatus(o.status) === "PARTIALLY_DELIVERED").length;
         const deliveredCount = orders.filter((o) => normalizeStatus(o.status) === "DELIVERED").length;
         const cancelledCount = kots.filter((k) => k.status === "CANCELLED").length;
+        const carryoverCount =
+            typeof kotSummary?.carryoverCount === "number"
+                ? kotSummary.carryoverCount
+                : orders.filter((o) => Boolean(o.isCarryover)).length;
+        const printFailedCount =
+            typeof kotSummary?.printFailedCount === "number"
+                ? kotSummary.printFailedCount
+                : kots.filter((k) => k.printStatus === "FAILED" || k.status === "PRINT_FAILED" || Boolean(k.printError)).length;
         const pendingDeliveryItemsCount = orders.reduce((sum, o) => {
             const kotItems = Array.isArray(o.kots)
                 ? o.kots.flatMap((k) => (Array.isArray(k.items) ? k.items : []))
@@ -937,14 +972,17 @@ export default function OwnerKitchenLive() {
         return {
             totalOrders: totalLive,
             kotsToday: totalKotsToday,
+            pending: pendingCount,
             preparing: preparingCount,
             ready: readyCount,
             partiallyDelivered: partiallyDeliveredCount,
             delivered: deliveredCount,
             cancelled: cancelledCount,
+            carryover: carryoverCount,
+            printFailed: printFailedCount,
             pendingDeliveryItems: pendingDeliveryItemsCount,
         };
-    }, [orders, kots]);
+    }, [orders, kots, kotSummary]);
 
     // Overview Activity Logs (derived authoritatively from KOTs, falling back to orders)
     const recentActivityLogs = useMemo(() => {
@@ -1009,7 +1047,14 @@ export default function OwnerKitchenLive() {
     // KOT Audit Trail Filtered List
     const filteredAuditKots = useMemo(() => {
         return kots.filter((kot) => {
-            if (auditStatusFilter !== "ALL" && kot.status !== auditStatusFilter) return false;
+            if (auditStatusFilter !== "ALL") {
+                if (auditStatusFilter === "PRINT_FAILED") {
+                    const isFailed = kot.status === "PRINT_FAILED" || kot.printStatus === "FAILED" || Boolean(kot.printError);
+                    if (!isFailed) return false;
+                } else if (kot.status !== auditStatusFilter) {
+                    return false;
+                }
+            }
             if (auditStationFilter !== "ALL") {
                 if (auditStationFilter === "UNASSIGNED" && kot.stationId !== null) return false;
                 if (auditStationFilter !== "UNASSIGNED" && String(kot.stationId) !== String(auditStationFilter)) return false;
@@ -1200,6 +1245,28 @@ export default function OwnerKitchenLive() {
                             <span className="font-bold">Cancelled</span>
                             <span className="rounded-md bg-rose-500/20 px-2 py-0.5 text-xs font-extrabold">{overviewStats.cancelled}</span>
                         </button>
+                        {overviewStats.carryover > 0 && (
+                            <button
+                                type="button"
+                                data-testid="overview-carryover-orders"
+                                onClick={() => { setActiveTab("live"); setLiveStatusFilter("ALL"); }}
+                                className="inline-flex items-center gap-2 rounded-xl border border-purple-500/30 bg-purple-500/10 px-3.5 py-1.5 text-xs font-bold text-purple-400 transition hover:bg-purple-500/20"
+                            >
+                                <span className="font-bold">Carryover</span>
+                                <span className="rounded-md bg-purple-500/20 px-2 py-0.5 text-xs font-extrabold">{overviewStats.carryover}</span>
+                            </button>
+                        )}
+                        {overviewStats.printFailed > 0 && (
+                            <button
+                                type="button"
+                                data-testid="overview-print-failed-kots"
+                                onClick={() => { setActiveTab("audit"); setAuditStatusFilter("PRINT_FAILED"); }}
+                                className="inline-flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-1.5 text-xs font-bold text-red-400 transition hover:bg-red-500/20"
+                            >
+                                <span className="font-bold">Print Failed</span>
+                                <span className="rounded-md bg-red-500/20 px-2 py-0.5 text-xs font-extrabold">{overviewStats.printFailed}</span>
+                            </button>
+                        )}
                         <button
                             type="button"
                             data-testid="open-stale-kot-audit-btn"

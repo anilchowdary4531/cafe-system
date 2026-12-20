@@ -57,7 +57,7 @@ export const getKots = async (req, res) => {
       startDate,
       endDate,
       page = 1,
-      limit = 20,
+      limit,
     } = req.query;
 
     const db = req.prisma || prisma;
@@ -74,6 +74,7 @@ export const getKots = async (req, res) => {
 
     const where = { restaurantId };
 
+    let startTodayRef = null;
     if (scope === "history") {
       let start, end;
       if (startDate || endDate) {
@@ -98,6 +99,7 @@ export const getKots = async (req, res) => {
     } else if (scope === "today" || scope === "live") {
       // Live KOTs (Today + active unserved KOTs)
       const startToday = getStartOfBusinessDay(new Date(), timezone);
+      startTodayRef = startToday;
       where.OR = [
         { createdAt: { gte: startToday } },
         {
@@ -116,7 +118,17 @@ export const getKots = async (req, res) => {
       ];
     }
 
-    if (status && status !== "ALL") where.status = String(status).toUpperCase();
+    if (status && status !== "ALL") {
+      const upperStatus = String(status).toUpperCase();
+      if (upperStatus === "PRINT_FAILED" || upperStatus === "FAILED") {
+        where.AND = where.AND || [];
+        where.AND.push({
+          OR: [{ status: "PRINT_FAILED" }, { printStatus: "FAILED" }],
+        });
+      } else {
+        where.status = upperStatus;
+      }
+    }
     let resolvedStation = null;
     if (stationId && stationId !== "ALL") {
       where.stationId = Number(stationId);
@@ -224,9 +236,21 @@ export const getKots = async (req, res) => {
     }
 
     const pageNum = Math.max(1, Number(page) || 1);
-    const limitNum = Math.min(200, Math.max(1, Number(limit) || (scope === "history" ? 20 : 100)));
+    const defaultLimit = scope === "history" ? 20 : 200;
+    const limitNum = Math.min(200, Math.max(1, Number(limit) || defaultLimit));
 
-    const [kots, total] = await Promise.all([
+    const startTodayForSummary = startTodayRef || getStartOfBusinessDay(new Date(), timezone);
+    const ACTIVE_KOT_STATUSES = new Set([
+      "PENDING",
+      "ACCEPTED",
+      "PRINTED",
+      "PRINT_FAILED",
+      "PREPARING",
+      "READY",
+      "READY_ESTIMATED",
+    ]);
+
+    const [kots, total, todayCount] = await Promise.all([
       db.kitchenOrderTicket.findMany({
         where,
         skip: scope === "history" ? (pageNum - 1) * limitNum : 0,
@@ -273,6 +297,14 @@ export const getKots = async (req, res) => {
         },
       }),
       db.kitchenOrderTicket.count({ where }),
+      typeof db.kitchenOrderTicket?.count === "function"
+        ? db.kitchenOrderTicket.count({
+            where: {
+              restaurantId,
+              createdAt: { gte: startTodayForSummary },
+            },
+          }).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     const enrichedKots = (kots || []).map((k) => {
@@ -368,19 +400,51 @@ export const getKots = async (req, res) => {
           }
         : k.order;
 
+      const kotStatusUpper = String(k.status || "").toUpperCase();
+      const createdMs = k.createdAt ? new Date(k.createdAt).getTime() : NaN;
+      const isCarryover =
+        Number.isFinite(createdMs) &&
+        createdMs < startTodayForSummary.getTime() &&
+        ACTIVE_KOT_STATUSES.has(kotStatusUpper);
+      const isPrintFailed =
+        k.printStatus === "FAILED" ||
+        kotStatusUpper === "PRINT_FAILED" ||
+        Boolean(k.printError);
+
       return {
         ...k,
         items: enrichedItems,
         order: enrichedOrder,
         tableId: resolvedTableId,
         section: resolvedSection,
+        isCarryover,
+        isPrintFailed,
       };
     });
+
+    const summary = {
+      todayCount:
+        typeof todayCount === "number"
+          ? todayCount
+          : enrichedKots.filter((k) => {
+              const ms = k.createdAt ? new Date(k.createdAt).getTime() : NaN;
+              return Number.isFinite(ms) && ms >= startTodayForSummary.getTime();
+            }).length,
+      activeCount: enrichedKots.filter((k) => ACTIVE_KOT_STATUSES.has(String(k.status || "").toUpperCase())).length,
+      pendingCount: enrichedKots.filter((k) => ["PENDING", "ACCEPTED", "PRINTED", "PRINT_FAILED"].includes(String(k.status || "").toUpperCase())).length,
+      preparingCount: enrichedKots.filter((k) => String(k.status || "").toUpperCase() === "PREPARING").length,
+      readyCount: enrichedKots.filter((k) => ["READY", "READY_ESTIMATED"].includes(String(k.status || "").toUpperCase())).length,
+      servedCount: enrichedKots.filter((k) => ["SERVED", "DELIVERED"].includes(String(k.status || "").toUpperCase())).length,
+      cancelledCount: enrichedKots.filter((k) => String(k.status || "").toUpperCase() === "CANCELLED").length,
+      carryoverCount: enrichedKots.filter((k) => k.isCarryover).length,
+      printFailedCount: enrichedKots.filter((k) => k.isPrintFailed).length,
+    };
 
     return res.send({
       ok: true,
       kots: enrichedKots,
       station: resolvedStation,
+      summary,
       pagination: {
         page: pageNum,
         limit: limitNum,
