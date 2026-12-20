@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.*
@@ -86,76 +87,91 @@ fun MainScreen(
 
     Scaffold(
         bottomBar = {
-            Column {
-                // Persistent Cart Bar
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Floating Cart Bar
                 if (cartItems.isNotEmpty() && pagerState.currentPage != 3) {
                     val totalAmount = cartItems.sumOf { it.menuItem.price * it.quantity }
+                    val totalQuantity = cartItems.sumOf { it.quantity }
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { 
-                                scope.launch { 
-                                    pagerState.animateScrollToPage(3) 
-                                } 
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .clickable {
+                                scope.launch {
+                                    pagerState.animateScrollToPage(3)
+                                }
                             },
-                        color = MaterialTheme.colorScheme.primary,
-                        tonalElevation = 8.dp,
-                        shadowElevation = 10.dp,
+                        shape = RoundedCornerShape(16.dp),
+                        color = TiffzyOrange,
+                        tonalElevation = 6.dp,
+                        shadowElevation = 8.dp
                     ) {
                         Row(
                             modifier = Modifier
-                                .padding(horizontal = Dimens.PaddingLarge, vertical = 8.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
                                 .fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column {
                                 Text(
-                                    text = "${cartItems.size} ITEMS",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.8f),
+                                    text = "$totalQuantity ${if (totalQuantity == 1) "ITEM" else "ITEMS"}",
+                                    fontSize = 11.sp,
+                                    color = Color.White.copy(alpha = 0.85f),
                                     fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.4.sp
                                 )
                                 Text(
-                                    text = "Rs ${totalAmount.toInt()}",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    text = "₹${totalAmount.toInt()}",
+                                    fontSize = 16.sp,
                                     color = Color.White,
                                     fontWeight = FontWeight.Black
                                 )
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "VIEW CART",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Black
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.ShoppingCart,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.padding(start = 8.dp).size(20.dp)
-                                )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White.copy(alpha = 0.18f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "VIEW CART",
+                                        fontSize = 12.sp,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.4.sp
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.ShoppingCart,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                
+
                 // Bottom Navigation Bar
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = Color.White,
-                    shadowElevation = 6.dp
+                    shadowElevation = 8.dp
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
                     ) {
+                        HorizontalDivider(thickness = 0.5.dp, color = Color(0xFFEEEEEE))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(42.dp),
+                                .height(58.dp),
                             horizontalArrangement = Arrangement.SpaceAround,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -180,14 +196,13 @@ fun MainScreen(
                                         imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
                                         contentDescription = item.label,
                                         tint = if (isSelected) TiffzyOrange else Color(0xFF757575),
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(23.dp)
                                     )
-                                    Spacer(modifier = Modifier.height(1.dp))
+                                    Spacer(modifier = Modifier.height(3.dp))
                                     Text(
                                         text = item.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         color = if (isSelected) TiffzyOrange else Color(0xFF757575),
                                         maxLines = 1
                                     )

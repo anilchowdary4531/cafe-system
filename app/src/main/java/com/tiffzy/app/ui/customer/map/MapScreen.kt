@@ -14,8 +14,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
@@ -41,14 +44,16 @@ import com.tiffzy.app.utils.LocationHelper
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.location.LocationComponentActivationOptions
+import org.maplibre.android.location.modes.CameraMode
+import org.maplibre.android.location.modes.RenderMode
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
-import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
 
 private const val TAG = "TiffzyMap"
-private const val OSM_STYLE_URL = "https://demotiles.maplibre.org/style.json"
+private const val MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 
 // Test marker coordinates specified in requirements
 private const val TEST_RESTAURANT_LAT = 12.9716
@@ -80,10 +85,17 @@ fun MapScreen(
     var selectedRestaurant by remember { mutableStateOf<MapSelectedRestaurant?>(null) }
     var isMapLoaded by remember { mutableStateOf(false) }
     var mapErrorMessage by remember { mutableStateOf<String?>(null) }
+    var styleReloadTrigger by remember { mutableIntStateOf(0) }
+    val markerRestaurantMap = remember { mutableMapOf<Long, Restaurant>() }
 
     val mapView = remember {
         MapView(context).apply {
             onCreate(Bundle())
+            addOnDidFailLoadingMapListener { errorMessage ->
+                Log.e(TAG, "MapLibre failed loading map: $errorMessage")
+                isMapLoaded = false
+                mapErrorMessage = "Unable to load map tiles. Please check your internet connection and retry."
+            }
         }
     }
 
@@ -94,15 +106,24 @@ fun MapScreen(
         val granted = permissions.values.any { it }
         if (granted) {
             Log.d(TAG, "Location permission granted by user")
+            enableLocationComponent(context, mapLibreMap)
             moveToUserLocation(context, mapLibreMap)
         } else {
             Log.w(TAG, "Location permission denied by user")
-            Toast.makeText(context, "Location permission denied", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Location permission is required to show your current location.", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // Manage MapView Lifecycle
-    DisposableEffect(lifecycleOwner) {
+    // Manage MapView Lifecycle (including initial state if already STARTED/RESUMED)
+    DisposableEffect(lifecycleOwner, mapView) {
+        val currentState = lifecycleOwner.lifecycle.currentState
+        if (currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            mapView.onStart()
+        }
+        if (currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            mapView.onResume()
+        }
+
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> mapView.onStart()
@@ -117,6 +138,8 @@ fun MapScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             try {
+                mapView.onPause()
+                mapView.onStop()
                 mapView.onDestroy()
             } catch (e: Exception) {
                 Log.e(TAG, "Error destroying MapView", e)
@@ -124,11 +147,80 @@ fun MapScreen(
         }
     }
 
+    // Initialize MapLibreMap once
+    LaunchedEffect(mapView) {
+        Log.i(TAG, "Initializing MapLibre MapView...")
+        mapView.getMapAsync { map ->
+            mapLibreMap = map
+            map.uiSettings.apply {
+                isZoomGesturesEnabled = true
+                isScrollGesturesEnabled = true
+                isRotateGesturesEnabled = true
+                isTiltGesturesEnabled = true
+            }
+            map.cameraPosition = CameraPosition.Builder()
+                .target(LatLng(TEST_RESTAURANT_LAT, TEST_RESTAURANT_LNG))
+                .zoom(13.5)
+                .build()
+
+            map.setOnMarkerClickListener { marker ->
+                Log.d(TAG, "Marker clicked: ${marker.title} at ${marker.position}")
+                val isTest = marker.title == TEST_RESTAURANT_NAME
+                val realRestaurant = markerRestaurantMap[marker.id]
+                selectedRestaurant = MapSelectedRestaurant(
+                    id = marker.id.toString(),
+                    name = realRestaurant?.name ?: marker.title ?: "Restaurant",
+                    address = realRestaurant?.let {
+                        listOfNotNull(it.addressLine1, it.city, it.state)
+                            .filter { part -> part.isNotBlank() }
+                            .joinToString(", ")
+                            .ifEmpty { "Tiffzy Partner Outlet" }
+                    } ?: marker.snippet ?: "OpenStreetMap Location",
+                    cuisine = if (isTest) "Test Cuisine" else "Multi-Cuisine",
+                    rating = if (isTest) 5.0 else 4.5,
+                    slug = realRestaurant?.slug ?: marker.title?.lowercase()?.replace(" ", "-"),
+                    isTest = isTest
+                )
+                true
+            }
+
+            map.addOnMapClickListener {
+                selectedRestaurant = null
+                true
+            }
+        }
+    }
+
+    // Load or reload map style cleanly
+    LaunchedEffect(mapLibreMap, styleReloadTrigger) {
+        val map = mapLibreMap ?: return@LaunchedEffect
+        isMapLoaded = false
+        mapErrorMessage = null
+        Log.i(TAG, "Setting MapLibre style: $MAP_STYLE_URL")
+        map.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { _ ->
+            Log.i(TAG, "MapLibre style loaded successfully")
+            isMapLoaded = true
+            mapErrorMessage = null
+            enableLocationComponent(context, map)
+        }
+    }
+
+    // Keep marker rendering independent from basemap loading and update when restaurants load
+    LaunchedEffect(mapLibreMap, homeUiState) {
+        val map = mapLibreMap ?: return@LaunchedEffect
+        @Suppress("DEPRECATION")
+        map.clear()
+        markerRestaurantMap.clear()
+        addTestMarker(map)
+        val realRestaurants = (homeUiState as? com.tiffzy.app.ui.customer.home.HomeUiState.Success)?.restaurants ?: emptyList()
+        addRealRestaurantMarkers(map, realRestaurants, markerRestaurantMap)
+    }
+
     Scaffold(
         topBar = {
             TiffzyTopBar(
                 title = "Restaurant Map",
-                subtitle = "Explore OpenStreetMap Outlets",
+                subtitle = "Explore Nearby Outlets",
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -140,24 +232,54 @@ fun MapScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                        moveToUserLocation(context, mapLibreMap)
-                    } else {
-                        permissionLauncher.launch(
-                            arrayOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
-                        )
-                    }
-                },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = Color.White,
-                modifier = Modifier.padding(bottom = if (selectedRestaurant != null) 120.dp else 16.dp)
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(bottom = if (selectedRestaurant != null) 140.dp else 16.dp)
             ) {
-                Icon(Icons.Default.MyLocation, contentDescription = "My Location")
+                SmallFloatingActionButton(
+                    onClick = {
+                        mapLibreMap?.let { map ->
+                            map.animateCamera(CameraUpdateFactory.zoomIn())
+                        }
+                    },
+                    containerColor = Color.White,
+                    contentColor = Color(0xFF111111)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Zoom In")
+                }
+                SmallFloatingActionButton(
+                    onClick = {
+                        mapLibreMap?.let { map ->
+                            map.animateCamera(CameraUpdateFactory.zoomOut())
+                        }
+                    },
+                    containerColor = Color.White,
+                    contentColor = Color(0xFF111111)
+                ) {
+                    Icon(Icons.Default.Remove, contentDescription = "Zoom Out")
+                }
+                FloatingActionButton(
+                    onClick = {
+                        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        if (hasFine || hasCoarse) {
+                            enableLocationComponent(context, mapLibreMap)
+                            moveToUserLocation(context, mapLibreMap)
+                        } else {
+                            permissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White
+                ) {
+                    Icon(Icons.Default.MyLocation, contentDescription = "My Location")
+                }
             }
         }
     ) { innerPadding ->
@@ -169,57 +291,7 @@ fun MapScreen(
             // Main MapView Container
             AndroidView(
                 factory = { mapView },
-                modifier = Modifier.fillMaxSize(),
-                update = { view ->
-                    if (mapLibreMap == null) {
-                        Log.i(TAG, "Initializing MapLibre MapView...")
-                        view.getMapAsync { map ->
-                            mapLibreMap = map
-                            Log.i(TAG, "MapLibreMap object received, setting style: $OSM_STYLE_URL")
-                            
-                            map.setStyle(Style.Builder().fromUri(OSM_STYLE_URL)) { style ->
-                                Log.i(TAG, "MapLibre OpenStreetMap style loaded successfully")
-                                isMapLoaded = true
-                                mapErrorMessage = null
-
-                                // Initial Camera position set to Bangalore (Default test area)
-                                map.cameraPosition = CameraPosition.Builder()
-                                    .target(LatLng(TEST_RESTAURANT_LAT, TEST_RESTAURANT_LNG))
-                                    .zoom(13.0)
-                                    .build()
-
-                                // 1. Add Required Temporary Test Restaurant Marker
-                                addTestMarker(map)
-
-                                // 2. Add Real Restaurants from Backend/HomeViewModel
-                                val realRestaurants = (homeUiState as? com.tiffzy.app.ui.customer.home.HomeUiState.Success)?.restaurants ?: emptyList()
-                                addRealRestaurantMarkers(map, realRestaurants)
-
-                                // Marker click listener
-                                map.setOnMarkerClickListener { marker ->
-                                    Log.d(TAG, "Marker clicked: ${marker.title} at ${marker.position}")
-                                    val isTest = marker.title == TEST_RESTAURANT_NAME
-                                    selectedRestaurant = MapSelectedRestaurant(
-                                        id = marker.id.toString(),
-                                        name = marker.title ?: "Restaurant",
-                                        address = marker.snippet ?: "OpenStreetMap Location",
-                                        cuisine = if (isTest) "Test Cuisine" else "Multi-Cuisine",
-                                        rating = if (isTest) 5.0 else 4.5,
-                                        slug = marker.title?.lowercase()?.replace(" ", "-"),
-                                        isTest = isTest
-                                    )
-                                    true
-                                }
-
-                                // Map click listener to dismiss selection bottom card
-                                map.addOnMapClickListener {
-                                    selectedRestaurant = null
-                                    true
-                                }
-                            }
-                        }
-                    }
-                }
+                modifier = Modifier.fillMaxSize()
             )
 
             // Loading indicator overlay until map style is loaded
@@ -234,7 +306,7 @@ fun MapScreen(
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = "Loading OpenStreetMap...",
+                            text = "Loading Map...",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -242,7 +314,7 @@ fun MapScreen(
                 }
             }
 
-            // Error Message Overlay if style loading fails
+            // Error Message Overlay with Retry if style/tile loading fails
             mapErrorMessage?.let { error ->
                 Card(
                     modifier = Modifier
@@ -251,12 +323,30 @@ fun MapScreen(
                         .align(Alignment.TopCenter),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
                 ) {
-                    Text(
-                        text = "Map Load Warning: $error",
-                        modifier = Modifier.padding(16.dp),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = error,
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Button(
+                            onClick = { styleReloadTrigger++ },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Retry", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 
@@ -386,25 +476,61 @@ private fun addTestMarker(map: MapLibreMap) {
 /**
  * Add real restaurants retrieved from backend API
  */
-private fun addRealRestaurantMarkers(map: MapLibreMap, restaurants: List<Restaurant>) {
+private fun addRealRestaurantMarkers(
+    map: MapLibreMap,
+    restaurants: List<Restaurant>,
+    markerRestaurantMap: MutableMap<Long, Restaurant>
+) {
     try {
         var addedCount = 0
         restaurants.forEachIndexed { index, restaurant ->
-            // If restaurant has custom lat/lng or fallback offset around center
-            val lat = TEST_RESTAURANT_LAT + (0.01 * (index + 1))
-            val lng = TEST_RESTAURANT_LNG + (0.01 * (index + 1))
+            val hasCoords = restaurant.latitude != null &&
+                restaurant.longitude != null &&
+                restaurant.latitude != 0.0 &&
+                restaurant.longitude != 0.0
+            val lat = if (hasCoords) restaurant.latitude!! else TEST_RESTAURANT_LAT + (0.008 * (index + 1))
+            val lng = if (hasCoords) restaurant.longitude!! else TEST_RESTAURANT_LNG + (0.008 * (index + 1))
 
-            map.addMarker(
+            @Suppress("DEPRECATION")
+            val marker = map.addMarker(
                 MarkerOptions()
                     .position(LatLng(lat, lng))
                     .title(restaurant.name)
-                    .snippet(restaurant.addressLine1 ?: "Tiffzy Partner Outlet")
+                    .snippet(restaurant.addressLine1 ?: restaurant.city ?: "Tiffzy Partner Outlet")
             )
+            markerRestaurantMap[marker.id] = restaurant
             addedCount++
         }
         Log.i(TAG, "Added $addedCount real restaurant markers to MapLibre map")
     } catch (e: Exception) {
         Log.e(TAG, "Error adding real restaurant markers", e)
+    }
+}
+
+/**
+ * Enable user location puck when location permission is granted and style is loaded
+ */
+private fun enableLocationComponent(context: Context, map: MapLibreMap?) {
+    if (map == null) return
+    val style = map.style ?: return
+    if (!style.isFullyLoaded) return
+    val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    if (!hasFine && !hasCoarse) return
+
+    try {
+        val locationComponent = map.locationComponent
+        if (!locationComponent.isLocationComponentActivated) {
+            locationComponent.activateLocationComponent(
+                LocationComponentActivationOptions.builder(context, style).build()
+            )
+        }
+        @Suppress("MissingPermission")
+        locationComponent.isLocationComponentEnabled = true
+        locationComponent.cameraMode = CameraMode.NONE
+        locationComponent.renderMode = RenderMode.COMPASS
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not activate location component", e)
     }
 }
 
