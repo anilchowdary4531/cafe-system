@@ -322,10 +322,9 @@ describe("Tiffzy Print KDS — Table Grouping & Tiffzy Theme", () => {
 
     await waitFor(() => {
       expect(mockApiPut).toHaveBeenCalledWith("/owner/5/kots/201/status", { status: "READY" });
+      expect(screen.getByTestId("kds-ticket-stage-201")).toHaveTextContent("Done");
+      expect(screen.getByTestId("kds-ticket-stage-202")).toHaveTextContent("Cooking");
     });
-
-    expect(screen.getByTestId("kds-ticket-stage-201")).toHaveTextContent("Done");
-    expect(screen.getByTestId("kds-ticket-stage-202")).toHaveTextContent("Cooking");
   });
 
   it("Test 6: Print failure keeps ticket visible inside its table group with controlled Retry Print", async () => {
