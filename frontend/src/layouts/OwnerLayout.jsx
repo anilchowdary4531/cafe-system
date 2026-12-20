@@ -35,6 +35,7 @@ import {
     Calendar,
     Clock,
     CheckSquare,
+    CheckCircle2,
     Edit2,
     Link2,
     Move,
@@ -1958,7 +1959,7 @@ export default function OwnerLayout() {
             setOpenOrdersTableKey("");
             setOpenStaffTableKey("");
             setOpenMoreTableKey("");
-            return;
+            return false;
         }
 
         const tableNoLabel = table?.tableNo || table?.label || "this table";
@@ -1979,16 +1980,17 @@ export default function OwnerLayout() {
                 `Table ${tableNoLabel} has ${reason}. Settle the bill before freeing this table.\n\nClick OK to open Settle Bill, or Cancel to abort.`
             );
             if (settleConfirm) {
-                handleSettleBill(table, assignmentKey, "CASH");
+                await handleSettleBill(table, assignmentKey, "CASH");
+                return true;
             }
-            return;
+            return false;
         }
 
         const confirmMsg = options.force
             ? `Are you sure you want to FORCE FREE Table ${tableNoLabel}? This will close the table session immediately even if payment is pending.`
             : `Are you sure you want to free Table ${tableNoLabel}? Confirm that the customer has left and there are no outstanding orders.`;
         if (!window.confirm(confirmMsg)) {
-            return;
+            return false;
         }
 
         setCompletingTableKey(assignmentKey || String(targetTableId));
@@ -2068,6 +2070,7 @@ export default function OwnerLayout() {
                 message: `Table ${tableNoLabel} is now free and available.`,
                 variant: "success",
             });
+            return true;
         } catch (err) {
             setTableOverview(prevOverview);
             setTableAssignments(prevAssignments);
@@ -2086,6 +2089,7 @@ export default function OwnerLayout() {
                 message: errMsg,
                 variant: "error",
             });
+            return false;
         } finally {
             setCompletingTableKey("");
         }
@@ -2144,9 +2148,17 @@ export default function OwnerLayout() {
     };
 
     const handleFreeFromOccupancyAlert = async (table) => {
-        if (!table) return;
-        setOccupancyAlertTarget(null);
-        await handleFreeTable(table, table.assignmentKey);
+        if (!table || acknowledgingAlert) return;
+        setAcknowledgingAlert(true);
+        setOccupancyAlertError("");
+        try {
+            const freed = await handleFreeTable(table, table.assignmentKey);
+            if (freed) {
+                setOccupancyAlertTarget(null);
+            }
+        } finally {
+            setAcknowledgingAlert(false);
+        }
     };
 
     const copyQrLink = async (table) => {
@@ -4594,28 +4606,28 @@ export default function OwnerLayout() {
             {/* Long Occupancy Alert Action Dialog */}
             {occupancyAlertTarget && (
                 <div
-                    className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
+                    className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 backdrop-blur-xs p-4"
                     onClick={() => !acknowledgingAlert && setOccupancyAlertTarget(null)}
                 >
                     <div
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby="long-occupancy-dialog-title"
-                        className="w-full max-w-md rounded-2xl border border-red-500/30 bg-[color:var(--app-surface-1)] p-5 shadow-2xl text-[color:var(--app-text)] space-y-4"
+                        className="w-full max-w-md rounded-2xl border border-[#E7DDD1] bg-[#FFFDF9] p-5 shadow-xl text-[#2F241D] space-y-4"
                         onClick={(e) => e.stopPropagation()}
                     >
                         <div className="flex items-start justify-between gap-3">
                             <div>
-                                <div className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-red-500">
-                                    <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
-                                    Long Occupancy Alert
+                                <div className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-red-700">
+                                    <AlertTriangle className="h-3 w-3 text-red-600 shrink-0" />
+                                    <span>Long Occupancy Alert</span>
                                 </div>
-                                <h3 id="long-occupancy-dialog-title" className="mt-1.5 text-base font-bold">
+                                <h3 id="long-occupancy-dialog-title" className="mt-2 text-base font-bold text-[#2F241D]">
                                     Table {occupancyAlertTarget.tableNo}
                                 </h3>
-                                <p className="text-xs text-[color:var(--app-muted)] mt-0.5">
+                                <p className="text-xs text-[#6B5B4E] mt-0.5">
                                     Occupied for{" "}
-                                    <strong className="text-red-500">
+                                    <strong className="text-red-600">
                                         {occupancyAlertTarget.occupiedFor || `${occupancyAlertTarget.occupiedMinutes || 90}+ mins`}
                                     </strong>
                                     {Array.isArray(occupancyAlertTarget.activeOrders) && occupancyAlertTarget.activeOrders.length > 0
@@ -4626,15 +4638,15 @@ export default function OwnerLayout() {
                             <button
                                 type="button"
                                 onClick={() => !acknowledgingAlert && setOccupancyAlertTarget(null)}
-                                className="rounded-lg p-1 text-[color:var(--app-muted)] hover:bg-[color:var(--app-surface-2)]"
+                                className="rounded-lg p-1.5 text-[#6B5B4E] hover:bg-[#F5EFE6] hover:text-[#2F241D] transition cursor-pointer"
                                 aria-label="Close long occupancy dialog"
                             >
-                                ✕
+                                <X className="h-4 w-4" />
                             </button>
                         </div>
 
                         {occupancyAlertError && (
-                            <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-500 font-medium">
+                            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 font-medium">
                                 {occupancyAlertError}
                             </div>
                         )}
@@ -4644,12 +4656,15 @@ export default function OwnerLayout() {
                                 type="button"
                                 disabled={acknowledgingAlert}
                                 onClick={() => handleContinueTable(occupancyAlertTarget)}
-                                className="w-full rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-left hover:bg-emerald-500/20 transition cursor-pointer disabled:opacity-50"
+                                className="w-full rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-left hover:bg-emerald-100/80 transition cursor-pointer disabled:opacity-50"
                             >
-                                <p className="text-xs font-bold text-emerald-500">
-                                    {acknowledgingAlert ? "Acknowledging..." : "Continue Table"}
-                                </p>
-                                <p className="mt-0.5 text-[11px] text-[color:var(--app-muted)]">
+                                <div className="flex items-center gap-2">
+                                    <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                                    <p className="text-xs font-bold text-emerald-700">
+                                        {acknowledgingAlert ? "Acknowledging..." : "Continue Table"}
+                                    </p>
+                                </div>
+                                <p className="mt-1 text-[11px] text-[#6B5B4E]">
                                     Customer is still at the table. Dismiss this warning while keeping the session, orders, and timer active.
                                 </p>
                             </button>
@@ -4658,10 +4673,13 @@ export default function OwnerLayout() {
                                 type="button"
                                 disabled={acknowledgingAlert}
                                 onClick={() => handleFreeFromOccupancyAlert(occupancyAlertTarget)}
-                                className="w-full rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-left hover:bg-red-500/20 transition cursor-pointer disabled:opacity-50"
+                                className="w-full rounded-xl border border-red-200 bg-red-50 p-3 text-left hover:bg-red-100/80 transition cursor-pointer disabled:opacity-50"
                             >
-                                <p className="text-xs font-bold text-red-500">Free Table</p>
-                                <p className="mt-0.5 text-[11px] text-[color:var(--app-muted)]">
+                                <div className="flex items-center gap-2">
+                                    <Unlock className="h-4 w-4 text-red-600 shrink-0" />
+                                    <p className="text-xs font-bold text-red-700">Free Table</p>
+                                </div>
+                                <p className="mt-1 text-[11px] text-[#6B5B4E]">
                                     Customer has left. Close the active session and release the table (checks unpaid balances & active orders).
                                 </p>
                             </button>
