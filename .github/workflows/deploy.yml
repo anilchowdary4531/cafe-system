@@ -132,13 +132,13 @@ jobs:
               import("./src/prisma.js").then(async ({ default: prisma }) => {
                 const rows = await prisma.$queryRaw`SELECT to_regclass('\''public._prisma_migrations'\'')::text AS tbl`;
                 const hasRestaurants = await prisma.$queryRaw`SELECT to_regclass('\''public.restaurants'\'')::text AS tbl`;
-                console.log(rows[0]?.tbl && hasRestaurants[0]?.tbl ? "migrate" : "missing");
+                console.log(rows[0]?.tbl && hasRestaurants[0]?.tbl ? "migrate" : (hasRestaurants[0]?.tbl ? "baseline_needed" : "missing"));
                 await prisma.$disconnect();
               });
             ')
 
-            if [ "$HAS_MIGRATIONS_TABLE" != "migrate" ]; then
-              echo "ERROR: public._prisma_migrations or public.restaurants is missing. Refusing automatic db push fallback."
+            if [ "$HAS_MIGRATIONS_TABLE" = "missing" ]; then
+              echo "ERROR: public.restaurants is missing. Refusing automatic db push fallback."
               exit 1
             fi
 
@@ -162,6 +162,30 @@ jobs:
               echo "Backup created at $BACKUP_FILE"
             else
               echo "WARNING: pg_dump or DATABASE_URL unavailable; skipping pre-migration dump."
+            fi
+
+            if [ "$HAS_MIGRATIONS_TABLE" = "baseline_needed" ]; then
+              echo "=== Step 5b-2: Baselining pre-Nov-30 migrations into _prisma_migrations ==="
+              for m in \
+                20260429123622_init \
+                20260429172231_full_restaurant_setup \
+                20260511153000_add_restaurant_branding \
+                20260512232056_add_auth_otps \
+                20260520190000_add_restaurant_upi_id \
+                20260607123000_add_staff_session_version \
+                20260622100000_add_menu_item_discounts \
+                20261014060000_add_temporary_password_fields \
+                20261014070000_add_failed_login_lockout_fields \
+                20261014080000_add_audit_log_security_fields \
+                20261018000000_add_customer_presence_fields \
+                20261018190000_add_restaurant_delivery_radius \
+                20261022212000_add_staff_login_tokens \
+                20261023120000_add_staff_tasks_and_cleaning_status \
+                20261111120000_add_payment_provider_order_indexes
+              do
+                echo "Baselining $m..."
+                npx prisma migrate resolve --applied "$m"
+              done
             fi
 
             echo "=== Step 5c: Applying committed Prisma migrations ==="
