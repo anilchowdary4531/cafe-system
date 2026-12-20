@@ -102,6 +102,7 @@ export const getKots = async (req, res) => {
       startTodayRef = startToday;
       where.OR = [
         { createdAt: { gte: startToday } },
+        { cancelledAt: { gte: startToday } },
         {
           status: {
             in: [
@@ -124,6 +125,14 @@ export const getKots = async (req, res) => {
         where.AND = where.AND || [];
         where.AND.push({
           OR: [{ status: "PRINT_FAILED" }, { printStatus: "FAILED" }],
+        });
+      } else if (upperStatus === "CANCELLED") {
+        where.AND = where.AND || [];
+        where.AND.push({
+          OR: [
+            { status: "CANCELLED" },
+            { items: { some: { status: "CANCELLED" } } },
+          ],
         });
       } else {
         where.status = upperStatus;
@@ -411,6 +420,18 @@ export const getKots = async (req, res) => {
         kotStatusUpper === "PRINT_FAILED" ||
         Boolean(k.printError);
 
+      const itemsList = Array.isArray(enrichedItems) ? enrichedItems : [];
+      const cancelledItems = itemsList.filter(
+        (it) => String(it?.status || "").toUpperCase() === "CANCELLED"
+      );
+      const activeItemCount = Math.max(0, itemsList.length - cancelledItems.length);
+      const cancellationType =
+        kotStatusUpper === "CANCELLED"
+          ? "FULL"
+          : cancelledItems.length > 0
+            ? "PARTIAL"
+            : null;
+
       return {
         ...k,
         items: enrichedItems,
@@ -419,6 +440,10 @@ export const getKots = async (req, res) => {
         section: resolvedSection,
         isCarryover,
         isPrintFailed,
+        cancelledItems,
+        cancelledItemCount: cancelledItems.length,
+        activeItemCount,
+        cancellationType,
       };
     });
 
@@ -435,7 +460,10 @@ export const getKots = async (req, res) => {
       preparingCount: enrichedKots.filter((k) => String(k.status || "").toUpperCase() === "PREPARING").length,
       readyCount: enrichedKots.filter((k) => ["READY", "READY_ESTIMATED"].includes(String(k.status || "").toUpperCase())).length,
       servedCount: enrichedKots.filter((k) => ["SERVED", "DELIVERED"].includes(String(k.status || "").toUpperCase())).length,
-      cancelledCount: enrichedKots.filter((k) => String(k.status || "").toUpperCase() === "CANCELLED").length,
+      cancelledCount: enrichedKots.filter((k) => String(k.status || "").toUpperCase() === "CANCELLED" || k.cancelledItemCount > 0).length,
+      fullCancelledCount: enrichedKots.filter((k) => String(k.status || "").toUpperCase() === "CANCELLED").length,
+      partialCancelledCount: enrichedKots.filter((k) => k.cancellationType === "PARTIAL").length,
+      cancelledItemsCount: enrichedKots.reduce((sum, k) => sum + (k.cancelledItemCount || 0), 0),
       carryoverCount: enrichedKots.filter((k) => k.isCarryover).length,
       printFailedCount: enrichedKots.filter((k) => k.isPrintFailed).length,
     };

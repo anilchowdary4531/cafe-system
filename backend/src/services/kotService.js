@@ -1117,7 +1117,9 @@ export const updateKotItemStatus = async ({ prisma, kotId, itemId, restaurantId,
     const activeItems = reloadedKot.items.filter((it) => it.status !== "CANCELLED");
     let autoKotStatus = reloadedKot.status;
 
-    if (activeItems.length > 0 && activeItems.every((it) => it.status === "SERVED" || it.status === "DELIVERED")) {
+    if (activeItems.length === 0 && reloadedKot.items.length > 0) {
+        autoKotStatus = "CANCELLED";
+    } else if (activeItems.length > 0 && activeItems.every((it) => it.status === "SERVED" || it.status === "DELIVERED")) {
         autoKotStatus = "SERVED";
     } else if (activeItems.length > 0 && activeItems.every((it) => it.status === "READY" || it.status === "OUT_FOR_SERVICE" || it.status === "SERVED" || it.status === "DELIVERED")) {
         autoKotStatus = "READY";
@@ -1131,7 +1133,10 @@ export const updateKotItemStatus = async ({ prisma, kotId, itemId, restaurantId,
     if (autoKotStatus !== reloadedKot.status) {
         finalKot = await prisma.kitchenOrderTicket.update({
             where: { id: kId },
-            data: { status: autoKotStatus },
+            data: {
+                status: autoKotStatus,
+                ...(autoKotStatus === "CANCELLED" && !reloadedKot.cancelledAt ? { cancelledAt: new Date() } : {}),
+            },
             include: { items: true, station: { include: { printer: true } } },
         });
     }

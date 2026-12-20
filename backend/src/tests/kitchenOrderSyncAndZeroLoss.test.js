@@ -222,3 +222,83 @@ test("createKotsForOrder is idempotent without idempotencyKey and reprintKot doe
   assert.ok(kotUpdateCalls >= 1);
   assert.equal(reprintResult.kot.status, "PREPARING");
 });
+
+test("getKots status=CANCELLED includes both full and partial KOT cancellations with accurate counts", async () => {
+  let capturedWhere = null;
+  const now = new Date();
+
+  const mockKots = [
+    {
+      id: 201,
+      kotNo: "KOT-201",
+      restaurantId: 7,
+      status: "PREPARING",
+      printStatus: "PRINTED",
+      createdAt: now,
+      items: [
+        { id: 1, itemName: "Paneer Tikka", qty: 1, status: "CANCELLED", price: 220, total: 220 },
+        { id: 2, itemName: "Butter Naan", qty: 2, status: "PREPARING", price: 50, total: 100 },
+      ],
+      station: null,
+      tableSession: null,
+      order: { id: 301, orderNo: "ORD-301", tableNo: "T4", items: [] },
+    },
+    {
+      id: 202,
+      kotNo: "KOT-202",
+      restaurantId: 7,
+      status: "CANCELLED",
+      printStatus: "PRINTED",
+      cancellationReason: "Customer left",
+      cancelledAt: now,
+      cancelledByName: "Manager",
+      createdAt: now,
+      items: [
+        { id: 3, itemName: "Masala Chai", qty: 2, status: "CANCELLED", price: 30, total: 60 },
+      ],
+      station: null,
+      tableSession: null,
+      order: { id: 302, orderNo: "ORD-302", tableNo: "T5", items: [] },
+    },
+  ];
+
+  const mockDb = {
+    restaurantProfile: { findUnique: async () => ({ timezone: "Asia/Kolkata" }) },
+    order: { findMany: async () => [] },
+    kitchenOrderTicket: {
+      findMany: async ({ where }) => {
+        capturedWhere = where;
+        return mockKots;
+      },
+      count: async () => mockKots.length,
+    },
+  };
+
+  let sentPayload = null;
+  const res = {
+    status: () => res,
+    send: (payload) => {
+      sentPayload = payload;
+      return payload;
+    },
+  };
+
+  await getKots({ params: { restaurantId: "7" }, query: { scope: "today", status: "CANCELLED" }, prisma: mockDb }, res);
+
+  assert.ok(
+    capturedWhere.AND.some(
+      (clause) =>
+        Array.isArray(clause.OR) &&
+        clause.OR.some((o) => o.status === "CANCELLED") &&
+        clause.OR.some((o) => o.items?.some?.status === "CANCELLED")
+    )
+  );
+  assert.equal(sentPayload.kots[0].cancellationType, "PARTIAL");
+  assert.equal(sentPayload.kots[0].cancelledItemCount, 1);
+  assert.equal(sentPayload.kots[1].cancellationType, "FULL");
+  assert.equal(sentPayload.summary.cancelledCount, 2);
+  assert.equal(sentPayload.summary.partialCancelledCount, 1);
+  assert.equal(sentPayload.summary.fullCancelledCount, 1);
+  assert.equal(sentPayload.summary.cancelledItemsCount, 2);
+});
+

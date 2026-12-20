@@ -150,4 +150,89 @@ describe("OwnerKitchenLive — Order Synchronization, Carryover Visibility & Rec
       expect(liveCallsAfter).toBeGreaterThan(liveCallsBefore);
     });
   });
+
+  it("displays partial item cancellations and full KOT cancellations when CANCELLED filter is selected in KOT Audit Trail", async () => {
+    const now = new Date().toISOString();
+    api.get.mockImplementation((url) => {
+      if (url.includes("/orders/live")) return Promise.resolve({ data: { orders: [] } });
+      if (url.includes("/kots?scope=today")) {
+        return Promise.resolve({
+          data: {
+            kots: [
+              {
+                id: 201,
+                kotNo: "KOT-201",
+                orderId: 301,
+                status: "PREPARING",
+                printStatus: "PRINTED",
+                createdAt: now,
+                cancelledByName: "Cashier",
+                cancellationReason: "Out of stock",
+                order: { id: 301, orderNo: "ORD-301", tableNo: "T4", items: [] },
+                items: [
+                  { id: 1, itemName: "Paneer Tikka", qty: 1, status: "CANCELLED" },
+                  { id: 2, itemName: "Butter Naan", qty: 2, status: "PREPARING" },
+                ],
+              },
+              {
+                id: 202,
+                kotNo: "KOT-202",
+                orderId: 302,
+                status: "CANCELLED",
+                printStatus: "PRINTED",
+                createdAt: now,
+                cancelledAt: now,
+                cancelledByName: "Manager",
+                cancellationReason: "Customer left",
+                order: { id: 302, orderNo: "ORD-302", tableNo: "T5", items: [] },
+                items: [{ id: 3, itemName: "Masala Chai", qty: 2, status: "CANCELLED" }],
+              },
+              {
+                id: 203,
+                kotNo: "KOT-203",
+                orderId: 303,
+                status: "READY",
+                printStatus: "PRINTED",
+                createdAt: now,
+                order: { id: 303, orderNo: "ORD-303", tableNo: "T6", items: [] },
+                items: [{ id: 4, itemName: "Idli", qty: 2, status: "READY" }],
+              },
+            ],
+            summary: { todayCount: 3, cancelledCount: 2 },
+          },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    render(
+      <MemoryRouter>
+        <OwnerKitchenLive />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith("/owner/7/kots?scope=today&limit=200");
+    });
+
+    fireEvent.click(screen.getByText(/KOT Audit Trail/i));
+    await waitFor(() => {
+      expect(screen.getByText("KOT-201")).toBeInTheDocument();
+      expect(screen.getByText("KOT-203")).toBeInTheDocument();
+      expect(screen.getByText("Partial Cancel")).toBeInTheDocument();
+    });
+
+    // Select CANCELLED status filter pill
+    fireEvent.click(screen.getByRole("button", { name: /^CANCELLED$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("PARTIAL ITEM CANCELLED")).toBeInTheDocument();
+      expect(screen.getByText("Partial (KOT PREPARING)")).toBeInTheDocument();
+      expect(screen.getByText(/1x Paneer Tikka — Reason: Out of stock/)).toBeInTheDocument();
+      expect(screen.getByText("FULL KOT CANCELLED")).toBeInTheDocument();
+      expect(screen.getByText("Full KOT")).toBeInTheDocument();
+      expect(screen.getByText(/2x Masala Chai — Reason: Customer left/)).toBeInTheDocument();
+      expect(screen.queryByText("KOT-203")).not.toBeInTheDocument();
+    });
+  });
 });

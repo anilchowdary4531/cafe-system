@@ -947,7 +947,11 @@ export default function OwnerKitchenLive() {
         const readyCount = orders.filter((o) => normalizeStatus(o.status) === "READY").length;
         const partiallyDeliveredCount = orders.filter((o) => normalizeStatus(o.status) === "PARTIALLY_DELIVERED").length;
         const deliveredCount = orders.filter((o) => normalizeStatus(o.status) === "DELIVERED").length;
-        const cancelledCount = kots.filter((k) => k.status === "CANCELLED").length;
+        const cancelledCount = kots.filter(
+            (k) =>
+                k.status === "CANCELLED" ||
+                (Array.isArray(k.items) && k.items.some((it) => String(it?.status || "").toUpperCase() === "CANCELLED"))
+        ).length;
         const carryoverCount =
             typeof kotSummary?.carryoverCount === "number"
                 ? kotSummary.carryoverCount
@@ -1051,6 +1055,11 @@ export default function OwnerKitchenLive() {
                 if (auditStatusFilter === "PRINT_FAILED") {
                     const isFailed = kot.status === "PRINT_FAILED" || kot.printStatus === "FAILED" || Boolean(kot.printError);
                     if (!isFailed) return false;
+                } else if (auditStatusFilter === "CANCELLED") {
+                    const hasCancelledItem =
+                        Array.isArray(kot.items) &&
+                        kot.items.some((it) => String(it?.status || "").toUpperCase() === "CANCELLED");
+                    if (kot.status !== "CANCELLED" && !hasCancelledItem) return false;
                 } else if (kot.status !== auditStatusFilter) {
                     return false;
                 }
@@ -1079,6 +1088,76 @@ export default function OwnerKitchenLive() {
             return kotNum.includes(q) || orderNum.includes(q) || tableNum.includes(q) || itemsMatch;
         });
     }, [kots, auditStatusFilter, auditStationFilter, auditUserFilter, auditActionFilter, auditSearch]);
+
+    const auditTrailRows = useMemo(() => {
+        const rows = [];
+        filteredAuditKots.forEach((kot) => {
+            const itemsList = Array.isArray(kot.items) ? kot.items : [];
+            const cancelledItems = itemsList.filter(
+                (it) => String(it?.status || "").toUpperCase() === "CANCELLED"
+            );
+            const isFullCancelled = String(kot.status || "").toUpperCase() === "CANCELLED";
+
+            if (auditStatusFilter === "CANCELLED") {
+                if (isFullCancelled) {
+                    const itemSummary =
+                        cancelledItems.length > 0
+                            ? cancelledItems.map((it) => `${Number(it.qty || 1)}x ${it.itemName}`).join(", ")
+                            : `${itemsList.length} item(s)`;
+                    rows.push({
+                        rowKey: `kot-${kot.id}-full-cancel`,
+                        kot,
+                        time: kot.cancelledAt || kot.updatedAt || kot.createdAt || kot.timestamp,
+                        user: kot.cancelledByName || kot.createdBy || kot.user?.name || "Staff",
+                        action: "FULL KOT CANCELLED",
+                        status: "CANCELLED",
+                        scopeBadge: "Full KOT",
+                        details: kot.cancellationReason
+                            ? `${itemSummary} — Reason: ${kot.cancellationReason}`
+                            : itemSummary,
+                    });
+                } else {
+                    cancelledItems.forEach((it, idx) => {
+                        const qty = Number(it.qty || it.quantity || 1);
+                        const reason = it.cancellationReason || kot.cancellationReason;
+                        rows.push({
+                            rowKey: `kot-${kot.id}-item-${it.id ?? idx}`,
+                            kot,
+                            time: it.cancelledAt || kot.cancelledAt || it.updatedAt || kot.updatedAt || kot.createdAt,
+                            user: it.cancelledByName || kot.cancelledByName || kot.createdBy || kot.user?.name || "Staff",
+                            action: "PARTIAL ITEM CANCELLED",
+                            status: "CANCELLED",
+                            scopeBadge: `Partial (KOT ${kot.status})`,
+                            details: reason
+                                ? `${qty}x ${it.itemName} — Reason: ${reason}`
+                                : `${qty}x ${it.itemName}`,
+                        });
+                    });
+                }
+                return;
+            }
+
+            const baseDetails =
+                kot.station?.name ||
+                kot.details ||
+                (itemsList.length > 0 ? `${itemsList.length} item(s)` : "KOT logged");
+            const partialTag =
+                !isFullCancelled && cancelledItems.length > 0
+                    ? ` · ${cancelledItems.length} item(s) cancelled`
+                    : "";
+            rows.push({
+                rowKey: `kot-${kot.id}`,
+                kot,
+                time: kot.createdAt || kot.timestamp,
+                user: kot.createdBy || kot.user?.name || "System",
+                action: kot.action || (isFullCancelled ? "FULL KOT CANCELLED" : "SENT TO KITCHEN"),
+                status: kot.status,
+                scopeBadge: !isFullCancelled && cancelledItems.length > 0 ? "Partial Cancel" : null,
+                details: `${baseDetails}${partialTag}`,
+            });
+        });
+        return rows;
+    }, [filteredAuditKots, auditStatusFilter]);
 
     // Unique Users for Audit Filter
     const auditUsersList = useMemo(() => {
@@ -2240,20 +2319,21 @@ export default function OwnerKitchenLive() {
                             <tbody className="divide-y divide-[color:var(--app-border)]/30">
                                 {loading ? (
                                     <tr><td colSpan="9" className="p-8 text-center theme-muted">Loading KOT audit log...</td></tr>
-                                ) : filteredAuditKots.length === 0 ? (
+                                ) : auditTrailRows.length === 0 ? (
                                     <tr><td colSpan="9" className="p-8 text-center theme-muted">No audit events found. Try changing filters or search terms.</td></tr>
                                 ) : (
-                                    filteredAuditKots.map((kot) => {
-                                        const timeStr = formatTimeOnly(kot.createdAt || kot.timestamp);
+                                    auditTrailRows.map((row) => {
+                                        const { kot } = row;
+                                        const timeStr = formatTimeOnly(row.time);
                                         const kotNo = kot.kotNo || kot.kotNumber || `KOT-${kot.id}`;
                                         const orderNo = kot.order?.orderNo || (kot.orderId ? `#${kot.orderId}` : "-");
                                         const tableNo = kot.order?.tableNo || kot.tableNo || "-";
-                                        const user = kot.createdBy || kot.user?.name || "System";
-                                        const action = kot.action || (kot.status === "CANCELLED" ? "CANCELLED" : "SENT TO KITCHEN");
-                                        const details = kot.station?.name || kot.details || (Array.isArray(kot.items) ? `${kot.items.length} item(s)` : "KOT logged");
+                                        const user = row.user;
+                                        const action = row.action;
+                                        const details = row.details;
 
                                         return (
-                                            <tr key={kot.id} className="hover:bg-black/5 dark:hover:bg-white/5 transition">
+                                            <tr key={row.rowKey} className="hover:bg-black/5 dark:hover:bg-white/5 transition">
                                                 <td className="p-3.5 font-mono text-[11px] theme-muted">{timeStr}</td>
                                                 <td className="p-3.5 font-black text-orange-500 font-mono">{kotNo}</td>
                                                 <td className="p-3.5 font-bold">{orderNo}</td>
@@ -2265,11 +2345,18 @@ export default function OwnerKitchenLive() {
                                                     </span>
                                                 </td>
                                                 <td className="p-3.5">
-                                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${statusPillClass(kot.status)}`}>
-                                                        {kot.status}
-                                                    </span>
+                                                    <div className="flex flex-wrap items-center gap-1">
+                                                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${statusPillClass(row.status)}`}>
+                                                            {row.status}
+                                                        </span>
+                                                        {row.scopeBadge && (
+                                                            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase bg-rose-500/15 text-rose-400 border border-rose-500/30">
+                                                                {row.scopeBadge}
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 </td>
-                                                <td className="p-3.5 theme-muted max-w-[200px] truncate">{details}</td>
+                                                <td className="p-3.5 theme-muted max-w-[260px] truncate" title={details}>{details}</td>
                                                 <td className="p-3.5 text-right">
                                                     <div className="flex items-center justify-end gap-2">
                                                         <button
