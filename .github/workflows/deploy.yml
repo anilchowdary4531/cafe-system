@@ -127,6 +127,21 @@ jobs:
             npm install --production=false
             npx prisma generate
 
+            HAS_MIGRATIONS_TABLE=$(node -e '
+              import("./src/prisma.js").then(async ({ default: prisma }) => {
+                const rows = await prisma.$queryRaw`SELECT to_regclass('\''public._prisma_migrations'\'')::text AS tbl`;
+                const hasRestaurants = await prisma.$queryRaw`SELECT to_regclass('\''public.restaurants'\'')::text AS tbl`;
+                console.log(rows[0]?.tbl && hasRestaurants[0]?.tbl ? "migrate" : "push");
+                await prisma.$disconnect();
+              });
+            ')
+
+            if [ "$HAS_MIGRATIONS_TABLE" = "migrate" ]; then
+              npx prisma migrate deploy
+            else
+              npx prisma db push --skip-generate
+            fi
+
             echo "=== Step 6: Restarting systemd service (tiffzy) ==="
             sudo systemctl daemon-reload 2>/dev/null || true
             sudo systemctl restart tiffzy
