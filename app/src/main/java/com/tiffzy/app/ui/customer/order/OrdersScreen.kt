@@ -513,6 +513,14 @@ fun OrderHistoryCard(
                         modifier = Modifier.weight(1f),
                         fullWidth = false
                     )
+                    if (order.status.uppercase() in listOf("DELIVERED", "SERVED")) {
+                        TiffzySoftButton(
+                            text = "Rate",
+                            onClick = onClick,
+                            modifier = Modifier.weight(1f),
+                            fullWidth = false
+                        )
+                    }
                     TiffzyPrimaryButton(
                         text = "Reorder",
                         onClick = onReorder,

@@ -230,4 +230,45 @@ interface ApiService {
 
     @GET("api/delivery/partners")
     suspend fun getDeliveryPartners(): DeliveryPartnersResponse
+
+    // --- Customer Reviews & Menu Ratings ---
+    @GET("customer/orders/{orderId}/review-eligibility")
+    suspend fun getOrderReviewEligibility(@Path("orderId") orderId: Int): OrderReviewEligibilityResponse
+
+    @Multipart
+    @POST("customer/reviews/upload-photo")
+    suspend fun uploadReviewPhoto(
+        @Query("orderId") orderId: Int,
+        @Part file: MultipartBody.Part
+    ): UploadReviewPhotoResponse
+
+    @POST("customer/reviews")
+    suspend fun submitReview(@Body request: SubmitReviewRequest): ReviewSubmitResponse
+
+    @PUT("customer/reviews/{reviewId}")
+    suspend fun editReview(
+        @Path("reviewId") reviewId: Int,
+        @Body request: EditReviewRequest
+    ): ReviewSubmitResponse
+
+    @GET("customer/reviews")
+    suspend fun getCustomerReviews(
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 20
+    ): CustomerReviewHistoryResponse
+
+    @POST("customer/reviews/{reviewId}/report")
+    suspend fun reportReview(
+        @Path("reviewId") reviewId: Int,
+        @Body request: ReportReviewRequest
+    ): SimpleResponse
+
+    @GET("public/menu-items/{menuItemId}/reviews")
+    suspend fun getMenuItemReviews(
+        @Path("menuItemId") menuItemId: Int,
+        @Query("sort") sort: String = "recent",
+        @Query("rating") rating: Int? = null,
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 20
+    ): MenuItemReviewsResponse
 }

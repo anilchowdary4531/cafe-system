@@ -32,6 +32,7 @@ fun OrderDetailScreen(
     onBack: () -> Unit,
     onTrackOrder: (Int) -> Unit,
     onReorder: (String) -> Unit,
+    onRateOrder: (Int) -> Unit = {},
     viewModel: OrdersViewModel = viewModel()
 ) {
     val uiState by viewModel.orderDetailState.collectAsState()
@@ -71,6 +72,7 @@ fun OrderDetailScreen(
                         viewModel.reorder(state.order)
                         onReorder(state.order.restaurant?.slug ?: "")
                     },
+                    onRateOrder = { onRateOrder(state.order.id) },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
@@ -86,6 +88,7 @@ fun OrderDetailContent(
     order: OrderDetails,
     onTrackOrder: () -> Unit,
     onReorder: () -> Unit,
+    onRateOrder: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -119,6 +122,15 @@ fun OrderDetailContent(
                         onClick = onReorder,
                         modifier = Modifier.width(100.dp).height(36.dp),
                         fullWidth = false
+                    )
+                }
+
+                if (order.status.uppercase() in listOf("DELIVERED", "SERVED")) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    TiffzyPrimaryButton(
+                        text = "Rate & Review Items",
+                        onClick = onRateOrder,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 

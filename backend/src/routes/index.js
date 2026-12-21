@@ -30,6 +30,7 @@ import qrRoutes from "./qr.routes.js";
 import staffManagementRoutes from "./staffManagement.js";
 import restaurantLocationRoutes from "./restaurantLocation.routes.js";
 import staffTaskRoutes from "./staffTasks.routes.js";
+import reviewRoutes from "./reviews.js";
 
 // Single route entrypoint to keep server.js simple.
 export default async function routes(app, deps) {
@@ -64,4 +65,5 @@ export default async function routes(app, deps) {
   await inventoryRoutes(app, deps);
   await shiftRoutes(app, deps);
   await reportRoutes(app, deps);
+  await reviewRoutes(app, deps);
 }

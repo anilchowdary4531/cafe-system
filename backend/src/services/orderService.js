@@ -2,6 +2,7 @@ import { computeBill, calculateBill, toPriceSubunitItems } from "./billingServic
 import { reserveStockForOrder, restoreStockForOrder, deductStockForOrder, reverseStockForOrder } from "./inventoryService.js";
 import { normalizePhone } from "./phoneService.js";
 import { createAndDispatchNotification } from "./notificationService.js";
+import { triggerOrderDeliveredReviewRequest } from "./reviewNotificationService.js";
 import { NOTIFICATION_TYPES, RECIPIENT_TYPES } from "../constants/notificationTypes.js";
 import { createKotsForOrder, dispatchKotPrint } from "./kotService.js";
 import { validateAndCalculateDiscount, applyAutomaticOffers, incrementPromotionUsageTx } from "./promotionService.js";
@@ -1247,6 +1248,10 @@ export const updateOrderStatus = async ({ prisma, actor, orderId, nextStatus, no
   });
 
   const { updated, alreadyCancelled, prepStarted, printedKotCount, updatedTableSession } = txResult;
+
+  if (!alreadyCancelled && String(updated?.status || "").toUpperCase() === "DELIVERED") {
+    triggerOrderDeliveredReviewRequest({ prisma, order: updated, realtime }).catch(() => {});
+  }
 
   if (!alreadyCancelled && normalizeOrderStatus(updated?.status) === "CANCELLED" && realtime) {
     const rid = Number(updated.restaurantId || 0);

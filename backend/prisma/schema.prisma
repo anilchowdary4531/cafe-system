@@ -93,6 +93,10 @@ model Restaurant {
   dinnerStart    String? @default("16:00") @map("dinner_start")
   dinnerEnd      String? @default("23:00") @map("dinner_end")
 
+  // RATING AGGREGATES
+  averageFoodRating Float @default(0) @map("average_food_rating")
+  totalReviews      Int   @default(0) @map("total_reviews")
+
   // TIMESTAMPS
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
@@ -148,6 +152,7 @@ model Restaurant {
   stockTransfers       StockTransfer[]
   physicalStockCounts  PhysicalStockCount[]
   supplierNegotiations SupplierNegotiation[]
+  reviews              MenuItemReview[]
   staffLoginTokens     StaffLoginToken[]
 
   @@map("restaurants")
@@ -270,9 +275,17 @@ model MenuItem {
   isFeatured  Boolean @default(false) @map("is_featured")
 
   // SOCIAL PROOF
-  rating      Float @default(4.5)
-  reviewCount Int   @default(0) @map("review_count")
-  orderCount  Int   @default(0) @map("order_count")
+  rating         Float     @default(4.5)
+  reviewCount    Int       @default(0) @map("review_count")
+  ratingSum      Int       @default(0) @map("rating_sum")
+  rating1Count   Int       @default(0) @map("rating_1_count")
+  rating2Count   Int       @default(0) @map("rating_2_count")
+  rating3Count   Int       @default(0) @map("rating_3_count")
+  rating4Count   Int       @default(0) @map("rating_4_count")
+  rating5Count   Int       @default(0) @map("rating_5_count")
+  lastReviewedAt DateTime? @map("last_reviewed_at")
+  orderCount     Int       @default(0) @map("order_count")
+  canonicalItemKey String? @map("canonical_item_key")
 
   restaurantId Int        @map("restaurant_id")
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
@@ -284,6 +297,8 @@ model MenuItem {
   variants  MenuItemVariant[]
   modifierGroups MenuItemModifierGroup[]
   recipes   Recipe[]
+  orderItems OrderItem[]
+  reviews   MenuItemReview[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
@@ -451,6 +466,7 @@ model Order {
   billSplits   BillSplit[]
   loyaltyTransactions LoyaltyTransaction[]
   delivery     Delivery?
+  reviews      MenuItemReview[]
 
   @@unique([restaurantId, orderNo])
   @@index([restaurantId, customerId, createdAt])
@@ -471,8 +487,9 @@ model OrderItem {
   orderId Int   @map("order_id")
   order   Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
-  menuItemId Int?   @map("menu_item_id")
-  itemName   String @map("item_name")
+  menuItemId Int?      @map("menu_item_id")
+  menuItem   MenuItem? @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
+  itemName   String    @map("item_name")
   preparedByName String? @map("prepared_by_name")
 
   // SNAPSHOT FIELDS FOR VARIANTS, MODIFIERS & NOTES
@@ -490,6 +507,7 @@ model OrderItem {
 
   billSplitItems BillSplitItem[]
   stockMovements StockMovement[]
+  review         MenuItemReview?
 
   @@map("order_items")
 }
@@ -521,6 +539,7 @@ model Customer {
   loyaltyAccounts       LoyaltyAccount[]
   loyaltyTransactions   LoyaltyTransaction[]
   waitlists             Waitlist[]
+  reviews               MenuItemReview[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
@@ -551,6 +570,7 @@ model CustomerAccount {
   addresses CustomerAddress[]
   payments  Payment[]
   wallet    Wallet?
+  reviews   MenuItemReview[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
@@ -3266,4 +3286,136 @@ model StaffLoginToken {
   @@index([restaurantId])
   @@index([expiresAt])
   @@map("staff_login_tokens")
+}
+
+///////////////////////////////////////////////////////////
+// CUSTOMER REVIEWS, RATINGS & MODERATION
+///////////////////////////////////////////////////////////
+
+model MenuItemReview {
+  id Int @id @default(autoincrement())
+
+  customerId        Int?             @map("customer_id")
+  customer          Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  customerAccountId Int?             @map("customer_account_id")
+  customerAccount   CustomerAccount? @relation(fields: [customerAccountId], references: [id], onDelete: SetNull)
+  customerPhone     String           @map("customer_phone")
+  customerName      String?          @map("customer_name")
+
+  restaurantId Int        @map("restaurant_id")
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  menuItemId Int      @map("menu_item_id")
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  orderId Int   @map("order_id")
+  order   Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  orderItemId Int       @unique @map("order_item_id")
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+
+  // RATINGS (1..5)
+  foodRating      Int  @map("food_rating")
+  packagingRating Int? @map("packaging_rating")
+  deliveryRating  Int? @map("delivery_rating")
+
+  // WRITTEN FEEDBACK
+  title       String?
+  description String?
+
+  // VERIFICATION & MODERATION
+  isVerifiedPurchase Boolean   @default(true) @map("is_verified_purchase")
+  verificationStatus String    @default("VERIFIED") @map("verification_status") // VERIFIED | UNVERIFIED | REVOKED
+  moderationStatus   String    @default("PUBLISHED") @map("moderation_status") // PUBLISHED | FLAGGED | HIDDEN | DELETED
+  moderationReason   String?   @map("moderation_reason")
+  moderatedByUserId  Int?      @map("moderated_by_user_id")
+  moderatedAt        DateTime? @map("moderated_at")
+  reportCount        Int       @default(0) @map("report_count")
+
+  // EDIT TRACKING
+  editCount    Int       @default(0) @map("edit_count")
+  lastEditedAt DateTime? @map("last_edited_at")
+
+  // RESTAURANT OWNER PUBLIC REPLY
+  ownerReply           String?   @map("owner_reply")
+  ownerRepliedByUserId Int?      @map("owner_replied_by_user_id")
+  ownerRepliedAt       DateTime? @map("owner_replied_at")
+
+  images         ReviewImage[]
+  moderationLogs ReviewModerationLog[]
+  reports        ReviewReport[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([restaurantId, menuItemId, moderationStatus, createdAt])
+  @@index([restaurantId, moderationStatus, createdAt])
+  @@index([menuItemId, moderationStatus, foodRating])
+  @@index([customerPhone, createdAt])
+  @@index([orderId])
+  @@index([moderationStatus, reportCount])
+  @@map("menu_item_reviews")
+}
+
+model ReviewImage {
+  id Int @id @default(autoincrement())
+
+  reviewId Int            @map("review_id")
+  review   MenuItemReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  storageKey   String  @map("storage_key")
+  url          String
+  thumbnailUrl String? @map("thumbnail_url")
+  mimeType     String  @map("mime_type")
+  fileSize     Int     @map("file_size")
+  isHidden     Boolean @default(false) @map("is_hidden")
+  sortOrder    Int     @default(0) @map("sort_order")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([reviewId])
+  @@map("review_images")
+}
+
+model ReviewModerationLog {
+  id Int @id @default(autoincrement())
+
+  reviewId Int            @map("review_id")
+  review   MenuItemReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  adminId        Int     @map("admin_id")
+  actorRole      String  @default("SUPER_ADMIN") @map("actor_role")
+  action         String  // FLAG | HIDE | RESTORE | OWNER_REPLY | REPORT | EDIT
+  previousStatus String? @map("previous_status")
+  newStatus      String? @map("new_status")
+  reason         String?
+  metadata       Json?
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([reviewId, createdAt])
+  @@index([adminId, createdAt])
+  @@map("review_moderation_logs")
+}
+
+model ReviewReport {
+  id Int @id @default(autoincrement())
+
+  reviewId Int            @map("review_id")
+  review   MenuItemReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  reporterType  String  @map("reporter_type") // CUSTOMER | OWNER | STAFF | SUPER_ADMIN
+  reporterId    Int?    @map("reporter_id")
+  reporterPhone String? @map("reporter_phone")
+  restaurantId  Int?    @map("restaurant_id")
+
+  reason  String
+  details String?
+  status  String  @default("OPEN") // OPEN | REVIEWED | DISMISSED
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([reviewId, status])
+  @@index([restaurantId, createdAt])
+  @@map("review_reports")
 }

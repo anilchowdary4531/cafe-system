@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.tiffzy.app.data.model.MenuItem
+import com.tiffzy.app.ui.customer.review.MenuItemReviewsSheet
 import com.tiffzy.app.data.repository.CartRepository
 import com.tiffzy.app.ui.components.*
 import com.tiffzy.app.ui.theme.Dimens
@@ -268,7 +269,7 @@ fun MenuScreen(
                             
                             val matchesVeg = !filterVeg || isVeg
                             val matchesNonVeg = !filterNonVeg || isNonVeg
-                            val matchesRating = !filterRating4Plus || item.rating >= 4.0
+                            val matchesRating = !filterRating4Plus || (item.reviewCount > 0 && item.rating >= 4.0)
                             
                             matchesSearch && matchesCategory && matchesVeg && matchesNonVeg && matchesRating
                         }
@@ -279,6 +280,8 @@ fun MenuScreen(
                     } else {
                         val favItems = (uiState as? MenuUiState.Success)?.favorites ?: emptyList()
                         val restaurant = (uiState as? MenuUiState.Success)?.restaurant
+
+                        var selectedReviewItem by remember { mutableStateOf<MenuItem?>(null) }
 
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
@@ -297,9 +300,16 @@ fun MenuScreen(
                                     item = item,
                                     isFavorite = isFavorite,
                                     onAdd = { viewModel.addToCart(item) },
-                                    onToggleFavorite = { viewModel.toggleFavorite(item) }
+                                    onToggleFavorite = { viewModel.toggleFavorite(item) },
+                                    onOpenReviews = { selectedReviewItem = item }
                                 )
                             }
+                        }
+                        selectedReviewItem?.let { reviewItem ->
+                            MenuItemReviewsSheet(
+                                menuItem = reviewItem,
+                                onDismiss = { selectedReviewItem = null }
+                            )
                         }
                     }
                 }
@@ -313,10 +323,11 @@ fun MenuItemGridCard(
     item: MenuItem,
     isFavorite: Boolean = false,
     onAdd: () -> Unit,
-    onToggleFavorite: () -> Unit = {}
+    onToggleFavorite: () -> Unit = {},
+    onOpenReviews: () -> Unit = {}
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clickable { onOpenReviews() },
         shape = MaterialTheme.shapes.small,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
@@ -354,7 +365,7 @@ fun MenuItemGridCard(
                     )
                 }
                 
-                // Rating Badge Overlay
+                // Rating Badge Overlay (only show actual verified ratings; never fabricate)
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -366,17 +377,26 @@ fun MenuItemGridCard(
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = String.format(Locale.getDefault(), "%.1f", item.rating),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Icon(
-                            Icons.Default.Star, 
-                            null, 
-                            tint = Color(0xFF16A34A), 
-                            modifier = Modifier.size(10.dp).padding(start = 2.dp)
-                        )
+                        if (item.reviewCount > 0 && item.rating > 0.0) {
+                            Text(
+                                text = "${String.format(Locale.getDefault(), "%.1f", item.rating)} (${item.reviewCount})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Icon(
+                                Icons.Default.Star,
+                                null,
+                                tint = Color(0xFF16A34A),
+                                modifier = Modifier.size(10.dp).padding(start = 2.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "No ratings yet",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF6B7280)
+                            )
+                        }
                     }
                 }
 

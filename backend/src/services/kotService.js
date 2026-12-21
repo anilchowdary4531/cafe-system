@@ -2,6 +2,7 @@ import { generateKotEscposBuffer, printToNetworkPrinter } from "./escposService.
 import { createAndDispatchNotification } from "./notificationService.js";
 import { NOTIFICATION_TYPES, RECIPIENT_TYPES } from "../constants/notificationTypes.js";
 import { logAuditEvent } from "./auditLogService.js";
+import { triggerOrderDeliveredReviewRequest } from "./reviewNotificationService.js";
 
 const calculateKotEstimatedPrepMinutes = ({ items = [], prepTimeMap = null, defaultPrepMinutes = 15 } = {}) => {
     const fallback = Number(defaultPrepMinutes) > 0 ? Number(defaultPrepMinutes) : 15;
@@ -841,6 +842,9 @@ export const syncParentOrderStatusFromKots = async ({ prisma, orderId }) => {
                     tableSession: true,
                 },
             });
+            if (nextOrderStatus === "DELIVERED") {
+                triggerOrderDeliveredReviewRequest({ prisma, order: updatedOrder }).catch(() => {});
+            }
             return updatedOrder;
         }
     }

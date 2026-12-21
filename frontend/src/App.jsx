@@ -62,6 +62,8 @@ import OwnerReservations from "./pages/admin/OwnerReservations";
 import OwnerKitchenLive from "./pages/admin/OwnerKitchenLive";
 import OwnerChefs from "./pages/admin/OwnerChefs";
 import OwnerAnalytics from "./pages/admin/OwnerAnalytics";
+import OwnerMenuReviews from "./pages/admin/OwnerMenuReviews";
+import SuperAdminMenuRatings from "./pages/super-admin/SuperAdminMenuRatings";
 import OwnerFinance from "./pages/admin/OwnerFinance";
 import OwnerStaff from "./pages/admin/OwnerStaff";
 import OwnerStaffSchedules from "./pages/admin/OwnerStaffSchedules";
@@ -738,6 +740,14 @@ export default function App() {
                         }
                     />
                     <Route
+                        path="/super-admin/menu-ratings"
+                        element={
+                            <ProtectedRoute role="SUPER_ADMIN">
+                                <SuperAdminMenuRatings />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
                         path="/super-admin/wallets"
                         element={
                             <ProtectedRoute role="SUPER_ADMIN">
@@ -830,6 +840,7 @@ export default function App() {
                         <Route path="printers" element={<PrinterSettings />} />
                         <Route path="kot-history" element={<Navigate to="/owner/kitchen?tab=live&view=history" replace />} />
                         <Route path="analytics" element={<OwnerAnalytics />} />
+                        <Route path="reviews" element={<OwnerMenuReviews />} />
                         <Route path="reports" element={<OwnerReports />} />
                         <Route path="finance" element={<OwnerFinance />} />
                         <Route path="shifts" element={<OwnerShiftManager />} />

@@ -298,8 +298,8 @@ export default async function publicRoutes(app, deps = {}) {
           images: imagesList.length > 0 ? imagesList : (item.image ? [item.image] : []),
           imageUrls: imagesList.length > 0 ? imagesList : (item.image ? [item.image] : []),
           price: item.price,
-          rating: item.rating,
-          reviewCount: item.reviewCount,
+          rating: Number(item.reviewCount || 0) > 0 ? Number(item.rating || 0) : 0,
+          reviewCount: Number(item.reviewCount || 0),
           orderCount: item.orderCount,
           isFeatured: item.isFeatured,
           restaurant: {
@@ -543,8 +543,8 @@ export default async function publicRoutes(app, deps = {}) {
           category: item.category,
           image: item.image,
           price: item.price,
-          rating: item.rating,
-          reviewCount: item.reviewCount,
+          rating: Number(item.reviewCount || 0) > 0 ? Number(item.rating || 0) : 0,
+          reviewCount: Number(item.reviewCount || 0),
           orderCount: item.orderCount,
           isFeatured: item.isFeatured,
           restaurant: {

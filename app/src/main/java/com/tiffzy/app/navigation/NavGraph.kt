@@ -39,6 +39,7 @@ import com.tiffzy.app.ui.customer.menu.MenuViewModelFactory
 import com.tiffzy.app.ui.customer.order.OrderSuccessScreen
 import com.tiffzy.app.ui.customer.order.OrdersScreen
 import com.tiffzy.app.ui.customer.order.OrderDetailScreen
+import com.tiffzy.app.ui.customer.review.OrderReviewScreen
 import com.tiffzy.app.ui.customer.order.OrderTrackingScreen
 import com.tiffzy.app.ui.customer.profile.ProfileScreen
 import com.tiffzy.app.ui.customer.profile.EditProfileScreen
@@ -99,6 +100,7 @@ object Routes {
     const val OrderSuccess = "order_success/{orderNo}/{orderId}"
     const val Orders = "orders"
     const val OrderDetail = "order_detail/{orderId}"
+    const val OrderReview = "order_review/{orderId}"
     const val OrderTracking = "order_tracking/{orderId}"
     const val Profile = "profile"
     const val EditProfile = "edit_profile"
@@ -119,6 +121,7 @@ object Routes {
     fun menu(slug: String) = "menu/$slug"
     fun orderSuccess(orderNo: String, orderId: String) = "order_success/$orderNo/$orderId"
     fun orderDetail(orderId: Int) = "order_detail/$orderId"
+    fun orderReview(orderId: Int) = "order_review/$orderId"
     fun orderTracking(orderId: Int) = "order_tracking/$orderId"
     fun payLaterDetail(accountId: Int) = "pay_later/$accountId"
     fun liveBill(sessionId: Int) = "live_bill/$sessionId"
@@ -592,7 +595,21 @@ fun NavGraph(
                 },
                 onReorder = { slug ->
                     navController.navigate(Routes.menu(slug))
+                },
+                onRateOrder = { id ->
+                    navController.navigate(Routes.orderReview(id))
                 }
+            )
+        }
+
+        composable(
+            route = Routes.OrderReview,
+            arguments = listOf(navArgument("orderId") { type = NavType.IntType })
+        ) { backStackEntry ->
+            val orderId = backStackEntry.arguments?.getInt("orderId") ?: 0
+            OrderReviewScreen(
+                orderId = orderId,
+                onBack = { navController.popBackStack() }
             )
         }
 

@@ -54,6 +54,7 @@ import {
     ChevronDown,
     ChevronRight,
     UserPlus,
+    Star,
 } from "lucide-react";
 import AssignServerModal from "../components/AssignServerModal";
 import TableOrderModal from "../components/TableOrderModal";
@@ -971,6 +972,13 @@ export default function OwnerLayout() {
             path: "/owner/analytics",
             icon: <BarChart3 size={18} />,
             accessKey: "analytics",
+        },
+        {
+            label: "Menu & Reviews",
+            path: "/owner/reviews",
+            icon: <Star size={18} />,
+            accessKey: "reviews",
+            fallbackKey: "analytics",
         },
         {
             label: "Reports & Insights",

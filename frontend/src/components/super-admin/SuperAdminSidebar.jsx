@@ -14,6 +14,7 @@ import {
     Wallet,
     Truck,
     MapPin,
+    Star,
 } from "lucide-react";
 import tiffzyLogo from "../../assets/tiffzy-logo.png";
 
@@ -22,6 +23,7 @@ export const SUPER_ADMIN_MENU_ITEMS = [
     { key: "restaurants", label: "Restaurant Management", icon: Building2, to: "/super-admin#restaurants-section" },
     { key: "restaurant-map", label: "Restaurant Map", icon: MapPin, to: "/super-admin/restaurant-map" },
     { key: "restaurant-profile", label: "Restaurant Profile Page", icon: Utensils, to: "/super-admin/restaurant-profiles" },
+    { key: "menu-ratings", label: "Menu & Ratings", icon: Star, to: "/super-admin/menu-ratings" },
     { key: "wallets", label: "Customer Wallet Ledger", icon: Wallet, to: "/super-admin/wallets" },
     { key: "categories", label: "Home Categories", icon: Menu, to: "/super-admin/categories" },
     { key: "banners", label: "Promotion Banners", icon: ImageIcon, to: "/super-admin/banners" },
