@@ -484,12 +484,13 @@ export const generateStaffLoginToken = async ({
 
 export const resolveStaffRedirectPath = (effectiveRole) => {
   const role = String(effectiveRole || "").toUpperCase();
+  if (role === "SUPER_ADMIN") return "/super-admin";
   if (role === "CHEF") return "/kitchen";
   if (role === "CASHIER") return "/staff/cashier";
   if (role === "STEWARD") return "/staff/steward";
   if (role === "CLEANER") return "/staff/cleaner";
   if (role === "SWIPER") return "/staff/swiper";
-  if (["OWNER", "MANAGER", "SUPER_ADMIN"].includes(role)) return "/owner/staff";
+  if (["OWNER", "MANAGER"].includes(role)) return "/owner/staff";
   return "/server";
 };
 

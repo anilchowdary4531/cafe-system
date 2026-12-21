@@ -173,6 +173,9 @@ export default function Login() {
         const effectiveRole = resolveEffectiveStaffRole(data?.user?.role, data?.user?.designation);
         const isSeniorChef = /SENIOR/i.test(String(data?.user?.designation || ""));
         const shouldIgnoreFromPath =
+            (effectiveRole === "SUPER_ADMIN" &&
+                fromPathname &&
+                !fromPathname.startsWith("/super-admin")) ||
             (effectiveRole === "WAITER" &&
                 fromPathname &&
                 (fromPathname === "/owner" ||
@@ -186,10 +189,14 @@ export default function Login() {
                     fromPathname === "/kitchen" ||
                     fromPathname.startsWith("/kitchen/")) &&
                 !isSeniorChef);
+        const defaultRolePath =
+            effectiveRole === "SUPER_ADMIN"
+                ? "/super-admin"
+                : (data?.redirectPath || getRedirectPath(effectiveRole, data?.user?.designation, data?.user?.id));
         const redirectTarget =
             fromPath && fromPathname !== "/login" && !shouldIgnoreFromPath
                 ? fromPath
-                : (data?.redirectPath || getRedirectPath(effectiveRole, data?.user?.designation, data?.user?.id));
+                : defaultRolePath;
         navigate(redirectTarget, { replace: true });
     };
 

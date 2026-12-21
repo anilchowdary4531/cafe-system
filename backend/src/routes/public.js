@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import {
   buildStaffLoginPayload,
   issueStaffSession,
+  resolveStaffRedirectPath,
 } from "../services/staffSessionService.js";
 import { resolveMenuPricing } from "../services/menuPricingService.js";
 import { staffLoginRateLimiter } from "../middleware/rateLimiter.js";
@@ -808,6 +809,7 @@ export default async function publicRoutes(app, deps = {}) {
         token,
         refreshToken,
         user: userPayload,
+        redirectPath: resolveStaffRedirectPath(effectiveRole),
         offlineMode: false,
       };
     } catch (err) {
