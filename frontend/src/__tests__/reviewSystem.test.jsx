@@ -134,4 +134,21 @@ describe("Tiffzy Review & Rating Frontend Panels", () => {
       expect(screen.getByText("Review Moderation")).toBeInTheDocument();
     });
   });
+
+  it("displays an explicit error state instead of misleading zero-value KPIs when analytics API fails", async () => {
+    vi.spyOn(reviewService, "getSuperAdminReviewAnalytics").mockRejectedValue({
+      response: { data: { message: "Route GET:/super-admin/reviews/analytics not found" } },
+    });
+
+    render(
+      <MemoryRouter>
+        <SuperAdminMenuRatings />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Route GET:/super-admin/reviews/analytics not found")).toBeInTheDocument();
+      expect(screen.queryByText("Registered Restaurants")).not.toBeInTheDocument();
+    });
+  });
 });

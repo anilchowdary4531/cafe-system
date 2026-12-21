@@ -221,13 +221,24 @@ export default function SuperAdminMenuRatings() {
 
         <main className="p-4 md:p-6 space-y-6">
           {error && (
-            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
-              {error}
+            <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-center justify-between gap-3">
+              <span>{error}</span>
+              <button
+                onClick={() => {
+                  loadAnalytics(true);
+                  if (activeTab === "moderation") loadModeration();
+                }}
+                className="px-3 py-1 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 font-medium text-xs shrink-0"
+              >
+                Retry
+              </button>
             </div>
           )}
 
-          {/* TAB 1: GLOBAL ANALYTICS */}
-          {activeTab === "overview" && (
+          {!error && (
+            <>
+              {/* TAB 1: GLOBAL ANALYTICS */}
+              {activeTab === "overview" && (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <KpiCard label="Registered Restaurants" value={kpis.totalRestaurants ?? 0} />
@@ -661,6 +672,8 @@ export default function SuperAdminMenuRatings() {
                 </div>
               )}
             </div>
+          )}
+            </>
           )}
         </main>
       </div>
