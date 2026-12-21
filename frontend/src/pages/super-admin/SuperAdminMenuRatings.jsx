@@ -167,7 +167,7 @@ export default function SuperAdminMenuRatings() {
           <div className="flex items-center gap-3">
             <button
               onClick={() => setSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-gray-200 hover:bg-gray-100"
+              className="p-2 rounded-lg border border-gray-200 hover:bg-gray-100"
               aria-label="Open menu"
             >
               <MenuIcon className="w-5 h-5" />
