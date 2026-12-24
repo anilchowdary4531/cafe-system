@@ -5,6 +5,7 @@ import {
     placeSupplyOrder,
     updateSupplyOrderStatus,
 } from "../services/supplyMarketplaceService.js";
+import { calculateFinalPrice } from "../services/supplierProductService.js";
 import authorizeRoles from "../middleware/rbacGuard.js";
 import prisma from "../prisma.js";
 import { upsertRecipe } from "../services/recipeService.js";
@@ -3460,6 +3461,267 @@ export default async function supplyMarketplaceRoutes(app) {
     app.post("/supplier/orders/:id/dispatch", { preHandler: [authSupplier] }, (req, reply) => updateOrderStatusHandler(req, reply, "DISPATCHED"));
     app.post("/supplier/orders/:id/complete", { preHandler: [authSupplier] }, (req, reply) => updateOrderStatusHandler(req, reply, "COMPLETED"));
     app.post("/supplier/orders/:id/reject", { preHandler: [authSupplier] }, (req, reply) => updateOrderStatusHandler(req, reply, "REJECTED"));
+
+    // =========================================================================
+    // PUBLIC READ-ONLY B2B SUPPLIES MARKETPLACE DISCOVERY (Logged-out + Logged-in)
+    // Protected purchasing actions (/supply-cart, /supply-orders, /owner/*) remain strictly authenticated.
+    // =========================================================================
+    const publicCategoriesHandler = async (_req, reply) => {
+        try {
+            const categories = await prisma.supplyCategory.findMany({
+                where: { isActive: true },
+                orderBy: [{ priority: "asc" }, { name: "asc" }],
+                select: { id: true, name: true, slug: true, imageUrl: true },
+            });
+            return reply.code(200).send({ categories });
+        } catch {
+            return reply.code(500).send({ error: "Failed to load wholesale categories" });
+        }
+    };
+    app.get("/supplies/categories", publicCategoriesHandler);
+    app.get("/api/supplies/categories", publicCategoriesHandler);
+
+    const publicProductsHandler = async (req, reply) => {
+        try {
+            const q = req.query || {};
+            const page = Math.max(1, Number(q.page || 1) || 1);
+            const limit = Math.min(50, Math.max(1, Number(q.limit || 20) || 20));
+            const skip = (page - 1) * limit;
+
+            const where = {
+                isDeleted: false,
+                status: "APPROVED",
+                availability: true,
+                supplier: { status: "ACTIVE", isVerified: true },
+                ...(q.search
+                    ? {
+                          OR: [
+                              { name: { contains: String(q.search).trim(), mode: "insensitive" } },
+                              { description: { contains: String(q.search).trim(), mode: "insensitive" } },
+                          ],
+                      }
+                    : {}),
+                ...(q.categoryId ? { categoryId: Number(q.categoryId) } : {}),
+                ...(q.supplierId ? { supplierId: Number(q.supplierId) } : {}),
+            };
+
+            const products = await prisma.supplyProduct.findMany({
+                where,
+                skip,
+                take: limit,
+                include: {
+                    supplier: { include: { profile: true, addresses: { take: 1 } } },
+                    category: true,
+                    images: { orderBy: { priority: "asc" } },
+                    prices: { where: { isActive: true }, take: 1 },
+                    discounts: { where: { isActive: true }, take: 1 },
+                    inventory: true,
+                },
+                orderBy: { createdAt: "desc" },
+            });
+
+            let items = products.map((product) => {
+                const price = product.prices[0] || { basePrice: 0, taxPercent: 0 };
+                const discount = product.discounts[0] || null;
+                const pricing = calculateFinalPrice(price.basePrice, price.taxPercent, discount?.type, discount?.value);
+                return {
+                    id: product.id,
+                    supplierId: product.supplierId,
+                    supplierName: product.supplier?.profile?.businessName || `Supplier #${product.supplierId}`,
+                    supplierRating: product.supplier?.profile?.rating || 4.8,
+                    supplierCity: product.supplier?.addresses?.[0]?.city || "Main Warehouse",
+                    name: product.name,
+                    slug: product.slug,
+                    unit: product.unit,
+                    moq: product.moq,
+                    category: product.category?.name || "General",
+                    primaryImage: product.images.find((i) => i.isPrimary)?.imageUrl || product.images[0]?.imageUrl || "",
+                    basePrice: pricing.basePrice,
+                    discountPercent: discount?.type === "PERCENTAGE" ? discount.value : 0,
+                    finalPrice: pricing.finalPrice,
+                    availableStock: product.inventory?.availableStock || 0,
+                };
+            });
+
+            if (q.city && String(q.city).trim()) {
+                const cityTerm = String(q.city).trim().toLowerCase();
+                items = items.filter((p) => String(p.supplierCity || "").toLowerCase().includes(cityTerm));
+            }
+            if (q.inStockOnly === "true") {
+                items = items.filter((p) => Number(p.availableStock || 0) > 0);
+            }
+            if (q.sortBy === "price_asc") {
+                items = [...items].sort((a, b) => Number(a.finalPrice) - Number(b.finalPrice));
+            } else if (q.sortBy === "price_desc") {
+                items = [...items].sort((a, b) => Number(b.finalPrice) - Number(a.finalPrice));
+            }
+
+            return reply.code(200).send({ products: items, page, limit, count: items.length });
+        } catch {
+            return reply.code(500).send({ error: "Failed to browse wholesale products" });
+        }
+    };
+    app.get("/supplies/products", publicProductsHandler);
+    app.get("/api/supplies/products", publicProductsHandler);
+
+    const publicProductDetailHandler = async (req, reply) => {
+        try {
+            const productId = Number(req.params?.productId || 0);
+            if (!Number.isInteger(productId) || productId <= 0) {
+                return reply.code(400).send({ error: "Invalid productId" });
+            }
+            const product = await prisma.supplyProduct.findFirst({
+                where: {
+                    id: productId,
+                    isDeleted: false,
+                    status: "APPROVED",
+                    availability: true,
+                    supplier: { status: "ACTIVE", isVerified: true },
+                },
+                include: {
+                    supplier: {
+                        select: {
+                            id: true,
+                            profile: { select: { businessName: true, rating: true } },
+                            addresses: { take: 1, select: { city: true, state: true } },
+                        },
+                    },
+                    category: { select: { id: true, name: true, slug: true } },
+                    images: { orderBy: { priority: "asc" }, select: { id: true, imageUrl: true, isPrimary: true } },
+                    prices: { where: { isActive: true }, take: 1 },
+                    discounts: { where: { isActive: true }, take: 1 },
+                    inventory: { select: { availableStock: true } },
+                },
+            });
+            if (!product) return reply.code(404).send({ error: "Wholesale product not found" });
+
+            const price = product.prices[0] || { basePrice: 100, taxPercent: 5 };
+            const discount = product.discounts[0] || null;
+            const pricing = calculateFinalPrice(price.basePrice, price.taxPercent, discount?.type, discount?.value);
+
+            return reply.code(200).send({
+                product: {
+                    id: product.id,
+                    supplierId: product.supplierId,
+                    supplierName: product.supplier?.profile?.businessName || "Verified Supplier",
+                    supplierRating: product.supplier?.profile?.rating || 4.8,
+                    supplierCity: product.supplier?.addresses?.[0]?.city || "Main Warehouse",
+                    name: product.name,
+                    slug: product.slug,
+                    description: product.description || null,
+                    unit: product.unit,
+                    moq: product.moq,
+                    category: product.category,
+                    images: product.images,
+                    primaryImage: product.images.find((i) => i.isPrimary)?.imageUrl || product.images[0]?.imageUrl || "",
+                    basePrice: pricing.basePrice,
+                    taxPercent: price.taxPercent,
+                    discountPercent: discount?.type === "PERCENTAGE" ? discount.value : 0,
+                    finalPrice: pricing.finalPrice,
+                    availableStock: product.inventory?.availableStock || 0,
+                },
+            });
+        } catch {
+            return reply.code(500).send({ error: "Failed to load wholesale product" });
+        }
+    };
+    app.get("/supplies/products/:productId", publicProductDetailHandler);
+    app.get("/api/supplies/products/:productId", publicProductDetailHandler);
+
+    const publicSuppliersHandler = async (req, reply) => {
+        try {
+            const q = String(req.query?.search || "").trim();
+            const city = String(req.query?.city || "").trim();
+
+            const suppliers = await prisma.supplier.findMany({
+                where: {
+                    status: "ACTIVE",
+                    isVerified: true,
+                    ...(q
+                        ? {
+                              profile: {
+                                  businessName: { contains: q, mode: "insensitive" },
+                              },
+                          }
+                        : {}),
+                    ...(city
+                        ? {
+                              addresses: {
+                                  some: { city: { contains: city, mode: "insensitive" } },
+                              },
+                          }
+                        : {}),
+                },
+                select: {
+                    id: true,
+                    isVerified: true,
+                    profile: { select: { businessName: true, rating: true } },
+                    addresses: { take: 1, select: { city: true, state: true } },
+                    _count: {
+                        select: {
+                            products: { where: { isDeleted: false, status: "APPROVED", availability: true } },
+                        },
+                    },
+                },
+                orderBy: { id: "asc" },
+                take: 40,
+            });
+
+            return reply.code(200).send({
+                suppliers: suppliers.map((s) => ({
+                    id: s.id,
+                    businessName: s.profile?.businessName || `Supplier #${s.id}`,
+                    businessType: "Wholesale Supplier",
+                    rating: s.profile?.rating || 4.8,
+                    isVerified: s.isVerified,
+                    city: s.addresses?.[0]?.city || "Main Hub",
+                    state: s.addresses?.[0]?.state || "",
+                    activeProductCount: s._count?.products || 0,
+                })),
+            });
+        } catch {
+            return reply.code(500).send({ error: "Failed to load wholesale suppliers" });
+        }
+    };
+    app.get("/supplies/suppliers", publicSuppliersHandler);
+    app.get("/api/supplies/suppliers", publicSuppliersHandler);
+
+    const publicSupplierDetailHandler = async (req, reply) => {
+        try {
+            const supplierId = Number(req.params?.supplierId || 0);
+            if (!Number.isInteger(supplierId) || supplierId <= 0) {
+                return reply.code(400).send({ error: "Invalid supplierId" });
+            }
+            const supplier = await prisma.supplier.findFirst({
+                where: { id: supplierId, status: "ACTIVE", isVerified: true },
+                select: {
+                    id: true,
+                    isVerified: true,
+                    profile: { select: { businessName: true, rating: true } },
+                    addresses: { take: 1, select: { city: true, state: true } },
+                },
+            });
+            if (!supplier) return reply.code(404).send({ error: "Supplier not found" });
+
+            const catalog = await browseMarketplaceProducts({ supplierId, limit: 50 });
+            return reply.code(200).send({
+                supplier: {
+                    id: supplier.id,
+                    businessName: supplier.profile?.businessName || `Supplier #${supplier.id}`,
+                    businessType: "Wholesale Supplier",
+                    rating: supplier.profile?.rating || 4.8,
+                    isVerified: supplier.isVerified,
+                    city: supplier.addresses?.[0]?.city || "Main Hub",
+                    state: supplier.addresses?.[0]?.state || "",
+                },
+                products: catalog.products || [],
+            });
+        } catch {
+            return reply.code(500).send({ error: "Failed to load supplier profile" });
+        }
+    };
+    app.get("/supplies/suppliers/:supplierId", publicSupplierDetailHandler);
+    app.get("/api/supplies/suppliers/:supplierId", publicSupplierDetailHandler);
 }
 
 

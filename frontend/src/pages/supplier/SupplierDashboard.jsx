@@ -59,6 +59,14 @@ import {
 import { api } from "../../utils/apiClient";
 import { showToast } from "../../utils/toast";
 import BrandLogo from "../../components/BrandLogo";
+import PartnerPortalLayout from "../../components/partner/PartnerPortalLayout";
+import {
+    BUSINESS_MODES,
+    BUSINESS_MODE_META,
+    canAccessBusinessMode,
+    resolveAuthorizedModes,
+    resolveSafeBusinessMode,
+} from "../../utils/partnerAccess";
 import { SUPPLY_CATEGORIES } from "../../utils/supplyCategories";
 import { resolveImageUrl } from "../../utils/resolveImageUrl";
 import { API_BASE_URL, IS_MISCONFIGURED_PREVIEW, SOCKET_URL } from "../../config";
@@ -164,15 +172,59 @@ export default function SupplierDashboard() {
     const activeTab = searchParams.get("tab") || "dashboard";
     const [loading, setLoading] = useState(true);
     const [profileData, setProfileData] = useState(null);
+    const [partnerCapabilities, setPartnerCapabilities] = useState({
+        authorizedModes: [BUSINESS_MODES.WHOLESALE_SUPPLIER],
+        defaultMode: BUSINESS_MODES.WHOLESALE_SUPPLIER,
+    });
+    const [modeGuardError, setModeGuardError] = useState("");
     const [products, setProducts] = useState([]);
     const [orders, setOrders] = useState([]);
     const [showAddProductModal, setShowAddProductModal] = useState(false);
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [savingProfile, setSavingProfile] = useState(false);
 
+    const authorizedModes = useMemo(() => {
+        const resolved = resolveAuthorizedModes(partnerCapabilities);
+        return resolved.length > 0 ? resolved : [BUSINESS_MODES.WHOLESALE_SUPPLIER];
+    }, [partnerCapabilities]);
+
+    const requestedModeParam = searchParams.get("mode");
+    const { mode: activeMode, unauthorizedAttempt } = useMemo(
+        () => resolveSafeBusinessMode(requestedModeParam, authorizedModes, partnerCapabilities?.defaultMode),
+        [requestedModeParam, authorizedModes, partnerCapabilities?.defaultMode]
+    );
+
+    useEffect(() => {
+        if (unauthorizedAttempt) {
+            setModeGuardError("You are not authorized to access Retail Shop mode with this account.");
+            const next = new URLSearchParams(searchParams);
+            next.set("mode", BUSINESS_MODE_META[activeMode]?.queryValue || "wholesale");
+            setSearchParams(next, { replace: true });
+        }
+    }, [unauthorizedAttempt, activeMode, searchParams, setSearchParams]);
+
     const setActiveTab = (tabId) => changeTab(tabId);
     const changeTab = (tabId) => {
-        setSearchParams({ tab: tabId });
+        const next = new URLSearchParams(searchParams);
+        next.set("tab", tabId);
+        setSearchParams(next);
+        setSidebarOpen(false);
+    };
+
+    const handleSelectBusinessMode = (nextMode) => {
+        if (!canAccessBusinessMode(authorizedModes, nextMode)) {
+            showToast("You are not authorized for this business mode", { type: "error" });
+            return;
+        }
+        setModeGuardError("");
+        if (nextMode === BUSINESS_MODES.RETAIL_SHOP) {
+            navigate("/shop/products");
+            setSidebarOpen(false);
+            return;
+        }
+        const next = new URLSearchParams(searchParams);
+        next.set("mode", BUSINESS_MODE_META[nextMode]?.queryValue || "wholesale");
+        setSearchParams(next);
         setSidebarOpen(false);
     };
 
@@ -372,12 +424,19 @@ export default function SupplierDashboard() {
     };
 
     useEffect(() => {
-        const token = localStorage.getItem("token");
+        const token = localStorage.getItem("supplierToken");
         if (!token) {
             navigate("/supplier/login", { replace: true });
             return;
         }
+        const handleForcedLogout = (evt) => {
+            if (evt?.detail?.scope === "supplier") {
+                navigate("/supplier/login", { replace: true });
+            }
+        };
+        window.addEventListener("auth:logout", handleForcedLogout);
         loadData();
+        return () => window.removeEventListener("auth:logout", handleForcedLogout);
     }, []);
 
     const fetchNotifications = async () => {
@@ -428,21 +487,25 @@ export default function SupplierDashboard() {
     };
 
     const loadData = async () => {
-        const token = localStorage.getItem("token");
+        const token = localStorage.getItem("supplierToken");
         if (!token) {
             navigate("/supplier/login", { replace: true });
             return;
         }
         setLoading(true);
         try {
-            const [profileRes, productsRes, ordersRes, threadsRes, notifsRes, unreadRes] = await Promise.all([
+            const [profileRes, productsRes, ordersRes, threadsRes, notifsRes, unreadRes, capRes] = await Promise.all([
                 api.get("/suppliers/me").catch(() => null),
                 api.get("/supplier/products").catch(() => null),
                 api.get("/supplier/orders").catch(() => null),
                 api.get("/supply-chat/threads").catch(() => null),
                 api.get("/notifications?limit=50").catch(() => null),
                 api.get("/notifications/unread-count").catch(() => null),
+                api.get("/partner/capabilities").catch(() => null),
             ]);
+            if (capRes?.data) {
+                setPartnerCapabilities(capRes.data);
+            }
 
             if (profileRes?.data) {
                 setProfileData(profileRes.data);
@@ -506,7 +569,7 @@ export default function SupplierDashboard() {
 
     useEffect(() => {
         const supplierId = profileData?.id || profileData?.supplier?.id;
-        const token = localStorage.getItem("token");
+        const token = localStorage.getItem("supplierToken");
         if (!token || IS_MISCONFIGURED_PREVIEW) return;
 
         const socketUrl = SOCKET_URL || API_BASE_URL || window.location.origin;
@@ -816,10 +879,19 @@ export default function SupplierDashboard() {
         }
     };
 
-    const handleLogout = () => {
-        localStorage.removeItem("token");
-        localStorage.removeItem("supplier_refresh_token");
-        navigate("/supplier/login");
+    const handleLogout = async () => {
+        try {
+            if (localStorage.getItem("supplierToken")) {
+                await api.post("/auth/supplier/logout", {}, { authScope: "supplier" });
+            }
+        } catch {
+            // Best-effort server-side session invalidation
+        } finally {
+            localStorage.removeItem("supplierToken");
+            localStorage.removeItem("supplier");
+            localStorage.removeItem("supplier_refresh_token");
+            navigate("/supplier/login", { replace: true });
+        }
     };
 
     // Sales Calculations
@@ -945,181 +1017,40 @@ export default function SupplierDashboard() {
     const activeThread = chatThreads.find((t) => t.id === activeThreadId);
 
     return (
-        <div className="theme-page min-h-screen flex flex-col relative">
-            {/* TOP HEADER BAR — DASHBOARD PAGE ONLY */}
-            {activeTab === "dashboard" && (
-                <header className="sticky top-0 z-40 px-4 sm:px-6 py-3 border-b border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs">
-                    <div className="w-full flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                            <button
-                                type="button"
-                                onClick={() => setSidebarOpen(!sidebarOpen)}
-                                className="flex h-10 w-10 items-center justify-center rounded-2xl bg-orange-500 hover:bg-orange-600 text-white shadow-md transition active:scale-95 cursor-pointer shrink-0"
-                                title="Toggle navigation menu"
-                                aria-label="Toggle navigation menu"
-                            >
-                                {sidebarOpen ? <X size={22} className="text-white" /> : <Menu size={22} className="text-white stroke-[2.5]" />}
-                            </button>
-
-                            <div className="flex items-center gap-2.5">
-                                <BrandLogo className="h-7 w-7 shrink-0 object-contain" title="Brand logo" variant="primary" />
-                                <div>
-                                    <h1 className="text-xl font-black tracking-tight text-orange-500 flex items-center gap-2">
-                                        Tiffzy
-                                    </h1>
-                                    <p className="text-xs text-slate-500 dark:text-slate-400 font-medium hidden sm:block">
-                                        Status:{" "}
-                                        <span className={`font-bold ${isAccountActive ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>
-                                            {profileData?.status || "PENDING VERIFICATION"}
-                                        </span>
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="flex items-center gap-3">
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setActiveTab("notifications");
-                                    setSearchParams({ tab: "notifications" });
-                                }}
-                                className="relative flex h-10 w-10 items-center justify-center rounded-2xl bg-orange-50 hover:bg-orange-100 text-orange-600 dark:bg-orange-950/40 dark:hover:bg-orange-900/50 dark:text-orange-400 border border-orange-200/80 dark:border-orange-800/60 shadow-2xs transition active:scale-95 cursor-pointer"
-                                title="Notifications"
-                                aria-label="Notifications"
-                            >
-                                <Bell size={20} className="stroke-[2.2]" />
-                                {unreadNotifCount > 0 && (
-                                    <span className="absolute -top-1 -right-1 flex h-5 min-w-[20px] px-1.5 items-center justify-center rounded-full bg-red-600 text-[10px] font-black text-white border-2 border-white dark:border-slate-900 shadow-xs animate-pulse">
-                                        {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
-                                    </span>
-                                )}
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={() => navigate("/supplier/login")}
-                                className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                            >
-                                <LogOut size={14} />
-                                <span className="hidden sm:inline">Logout</span>
-                            </button>
-                        </div>
-                    </div>
-                </header>
-            )}
-
-            {/* COLLAPSIBLE SIDEBAR MENU DRAWER OVERLAY — EXACT OWNER PANEL DESIGN MATCH */}
-            {sidebarOpen && (
-                <div className="fixed inset-0 z-50 flex">
-                    {/* SEMI-TRANSPARENT BACKDROP */}
-                    <div
-                        className="fixed inset-0 bg-black/50 backdrop-blur-2xs transition-opacity"
-                        onClick={() => setSidebarOpen(false)}
-                        aria-hidden="true"
-                    />
-
-                    {/* WHITE SIDEBAR DRAWER MATCHING OWNER PANEL */}
-                    <aside
-                        aria-label="Supply navigation sidebar"
-                        className="relative z-10 w-64 sm:w-72 h-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-r border-slate-200 dark:border-slate-800 shadow-2xl p-4 flex flex-col justify-between animate-in slide-in-from-left duration-200"
-                    >
-                        <div className="flex-1 flex flex-col min-h-0">
-                            {/* BRANDING HEADER */}
-                            <div className="flex items-center justify-between mb-5 pb-3 border-b border-slate-200/80 dark:border-slate-800">
-                                <div className="flex items-center gap-2.5">
-                                    <BrandLogo className="h-8 w-8" title="Tiffzy logo" />
-                                    <div>
-                                        <h1 className="text-xl font-black tracking-tight text-orange-500 leading-none">
-                                            Tiffzy
-                                        </h1>
-                                        <span className="text-slate-900 dark:text-slate-100 text-[10px] font-extrabold uppercase tracking-wider block mt-0.5">
-                                            SUPPLY
-                                        </span>
-                                    </div>
-                                </div>
-
-                                <button
-                                    type="button"
-                                    onClick={() => setSidebarOpen(false)}
-                                    className="text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl p-2 transition cursor-pointer"
-                                    title="Close navigation menu"
-                                >
-                                    <X size={18} />
-                                </button>
-                            </div>
-
-                            {/* NAVIGATION ITEMS LIST (OWNER PANEL STYLE: NO BOXES, SUBTLE LEFT ORANGE INDICATOR) */}
-                            <nav className="space-y-1 overflow-y-auto flex-1 pr-1">
-                                {navTabs.map((tab) => {
-                                    const Icon = tab.icon;
-                                    const isActive = activeTab === tab.id;
-                                    return (
-                                        <button
-                                            key={tab.id}
-                                            type="button"
-                                            onClick={() => {
-                                                if (tab.locked) {
-                                                    showToast("Your account is pending Super Admin verification", { type: "info" });
-                                                    return;
-                                                }
-                                                changeTab(tab.id);
-                                            }}
-                                            className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl transition text-sm font-medium cursor-pointer ${tab.locked
-                                                    ? "opacity-50 cursor-not-allowed text-slate-400 dark:text-slate-600"
-                                                    : isActive
-                                                        ? "bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400 font-bold border-l-4 border-orange-500 shadow-2xs"
-                                                        : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100"
-                                                }`}
-                                        >
-                                            <div className="flex items-center gap-3">
-                                                <Icon size={18} className={isActive ? "text-orange-500" : "text-slate-500 dark:text-slate-400"} />
-                                                <span>{tab.label}</span>
-                                            </div>
-                                            {tab.locked ? (
-                                                <Lock size={13} className="text-slate-400" />
-                                            ) : tab.count !== undefined ? (
-                                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${isActive
-                                                        ? "bg-orange-500 text-white"
-                                                        : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
-                                                    }`}>
-                                                    {tab.count}
-                                                </span>
-                                            ) : null}
-                                        </button>
-                                    );
-                                })}
-                            </nav>
-                        </div>
-
-                        {/* ACCOUNT FOOTER AREA (CLEAN WHITE OWNER-STYLE TREATMENT) */}
-                        <div className="border-t border-slate-200/80 dark:border-slate-800 pt-3 mt-auto space-y-2">
-                            <div className="flex items-center justify-between px-1">
-                                <div className="truncate pr-2">
-                                    <p className="font-bold text-xs truncate text-slate-900 dark:text-slate-100">
-                                        {profileData?.profile?.businessName || "Supplier Account"}
-                                    </p>
-                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                                        Status: <span className={`font-bold ${isAccountActive ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600"}`}>{profileData?.status || "PENDING"}</span>
-                                    </p>
-                                </div>
-                            </div>
-
-                            <button
-                                type="button"
-                                onClick={handleLogout}
-                                className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
-                            >
-                                <LogOut size={16} />
-                                <span>Logout Account</span>
-                            </button>
-                        </div>
-                    </aside>
-                </div>
-            )}
-
+        <PartnerPortalLayout
+            showHeader={activeTab === "dashboard"}
+            sidebarOpen={sidebarOpen}
+            onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+            onCloseSidebar={() => setSidebarOpen(false)}
+            statusLabel={profileData?.status || "PENDING VERIFICATION"}
+            isAccountActive={isAccountActive}
+            unreadNotifCount={unreadNotifCount}
+            onOpenNotifications={() => changeTab("notifications")}
+            onLogout={handleLogout}
+            navTabs={navTabs}
+            activeTab={activeTab}
+            onSelectTab={changeTab}
+            onLockedTabClick={() => showToast("Your account is pending Super Admin verification", { type: "info" })}
+            accountName={profileData?.profile?.businessName || "Supplier Account"}
+            accountStatus={profileData?.status || "PENDING"}
+            authorizedModes={authorizedModes}
+            activeMode={activeMode}
+            onSelectMode={handleSelectBusinessMode}
+        >
             {/* MAIN CONTENT AREA — FULL WIDTH MATCHING /OWNER/ANALYTICS */}
             <main className="w-full px-4 sm:px-6 py-4 space-y-4 flex-1">
+                {modeGuardError && (
+                    <div className="rounded-2xl border border-rose-300 bg-rose-50 dark:bg-rose-950/40 dark:border-rose-800 px-4 py-3 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center justify-between gap-3">
+                        <span>{modeGuardError}</span>
+                        <button
+                            type="button"
+                            onClick={() => setModeGuardError("")}
+                            className="text-rose-700 dark:text-rose-300 hover:underline cursor-pointer"
+                        >
+                            Dismiss
+                        </button>
+                    </div>
+                )}
 
                 {/* IF ACCOUNT IS NOT ACTIVE — SHOW VERIFICATION PENDING BANNER & MANDATORY KYC FORM ONLY */}
                 {!isAccountActive && (
@@ -3728,6 +3659,6 @@ export default function SupplierDashboard() {
                     </div>
                 </div>
             )}
-        </div>
+        </PartnerPortalLayout>
     );
 }

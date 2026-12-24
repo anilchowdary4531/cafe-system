@@ -221,6 +221,8 @@ model User {
   stockCountsApproved  PhysicalStockCount[]   @relation("StockCountApprovedBy")
   staffLoginTokens     StaffLoginToken[]
   assignedKitchenItems KitchenOrderTicketItem[] @relation("ChefAssignedKitchenItems")
+  ownedShops           MerchantShop[]         @relation("ShopOwnerUser")
+  reviewedShops        MerchantShop[]         @relation("ShopReviewer")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
@@ -1333,6 +1335,7 @@ model Supplier {
   purchaseInvoices  PurchaseInvoice[]
   supplierPayments  SupplierPayment[]
   negotiations      SupplierNegotiation[]
+  ownedShops        MerchantShop[] @relation("ShopOwnerSupplier")
 
   @@index([status, createdAt])
   @@index([phone])
@@ -3418,4 +3421,279 @@ model ReviewReport {
   @@index([reviewId, status])
   @@index([restaurantId, createdAt])
   @@map("review_reports")
+}
+
+///////////////////////////////////////////////////////////
+// RETAIL SHOP MANAGEMENT (PHASE 1B: ONBOARDING & APPROVAL)
+///////////////////////////////////////////////////////////
+
+model ShopCategory {
+  id Int @id @default(autoincrement())
+
+  name              String  @unique
+  slug              String  @unique
+  description       String?
+  requiredDocuments Json?   @map("required_documents")
+  isActive          Boolean @default(true) @map("is_active")
+  sortOrder         Int     @default(0) @map("sort_order")
+
+  shops MerchantShop[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([isActive, sortOrder])
+  @@map("shop_categories")
+}
+
+model MerchantShop {
+  id Int @id @default(autoincrement())
+
+  // Exactly one of ownerSupplierId or ownerUserId must be non-null (enforced by DB CHECK + backend)
+  ownerSupplierId Int?      @map("owner_supplier_id")
+  ownerSupplier   Supplier? @relation("ShopOwnerSupplier", fields: [ownerSupplierId], references: [id], onDelete: Restrict)
+
+  ownerUserId Int?  @map("owner_user_id")
+  ownerUser   User? @relation("ShopOwnerUser", fields: [ownerUserId], references: [id], onDelete: Restrict)
+
+  ownerName    String  @map("owner_name")
+  shopName     String  @map("shop_name")
+  slug         String  @unique
+  description  String?
+
+  categoryId Int          @map("category_id")
+  category   ShopCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  contactPhone String @map("contact_phone")
+  contactEmail String @map("contact_email")
+
+  // BUSINESS & KYC METADATA
+  gstNumber              String? @map("gst_number")
+  businessRegistrationNo String? @map("business_registration_no")
+  licenseNumber          String? @map("license_number")
+  bankAccountNumber      String? @map("bank_account_number")
+  bankIfscCode           String? @map("bank_ifsc_code")
+  bankAccountName        String? @map("bank_account_name")
+
+  // APPROVAL WORKFLOW: DRAFT | PENDING_APPROVAL | APPROVED | REJECTED | SUSPENDED
+  approvalStatus   String    @default("DRAFT") @map("approval_status")
+  rejectionReason  String?   @map("rejection_reason")
+  suspensionReason String?   @map("suspension_reason")
+  submittedAt      DateTime? @map("submitted_at")
+  reviewedByUserId Int?      @map("reviewed_by_user_id")
+  reviewedByUser   User?     @relation("ShopReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  reviewedAt       DateTime? @map("reviewed_at")
+  isActive         Boolean   @default(false) @map("is_active")
+
+  clientRequestId String? @unique @map("client_request_id")
+
+  addresses             ShopAddress[]
+  documents             ShopDocument[]
+  approvalLogs          ShopApprovalLog[]
+  products              ShopProduct[]
+  inventories           ShopInventory[]
+  inventoryTransactions ShopInventoryTransaction[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([ownerSupplierId, approvalStatus])
+  @@index([ownerUserId, approvalStatus])
+  @@index([approvalStatus, createdAt])
+  @@index([categoryId])
+  @@map("merchant_shops")
+}
+
+model ShopAddress {
+  id Int @id @default(autoincrement())
+
+  shopId Int          @map("shop_id")
+  shop   MerchantShop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  branchName   String @default("Main Branch") @map("branch_name")
+  addressLine1 String @map("address_line1")
+  addressLine2 String? @map("address_line2")
+  city         String
+  state        String
+  country      String @default("India")
+  pincode      String
+  latitude     Float
+  longitude    Float
+  isPrimary    Boolean @default(true) @map("is_primary")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([shopId, isPrimary])
+  @@index([latitude, longitude])
+  @@map("shop_addresses")
+}
+
+model ShopDocument {
+  id Int @id @default(autoincrement())
+
+  shopId Int          @map("shop_id")
+  shop   MerchantShop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  docType    String   @map("doc_type") // OWNER_ID | BUSINESS_REG | GST_CERT | FSSAI | DRUG_LICENSE | BANK_PROOF | OTHER
+  fileName   String   @map("file_name")
+  storageKey String   @map("storage_key")
+  mimeType   String   @map("mime_type")
+  fileSize   Int      @map("file_size")
+  status     String   @default("UPLOADED")
+  uploadedAt DateTime @default(now()) @map("uploaded_at")
+
+  @@index([shopId, docType])
+  @@map("shop_documents")
+}
+
+model ShopApprovalLog {
+  id Int @id @default(autoincrement())
+
+  shopId Int          @map("shop_id")
+  shop   MerchantShop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  actorUserId    Int     @map("actor_user_id")
+  action         String  // SUBMIT | APPROVE | REJECT | SUSPEND | REACTIVATE
+  previousStatus String? @map("previous_status")
+  newStatus      String  @map("new_status")
+  reason         String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([shopId, createdAt])
+  @@map("shop_approval_logs")
+}
+
+
+model ShopProductCategory {
+  id Int @id @default(autoincrement())
+
+  name        String  @unique
+  slug        String  @unique
+  description String?
+  isActive    Boolean @default(true) @map("is_active")
+  sortOrder   Int     @default(0) @map("sort_order")
+
+  products ShopProduct[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([isActive, sortOrder])
+  @@map("shop_product_categories")
+}
+
+model ShopProduct {
+  id Int @id @default(autoincrement())
+
+  shopId Int          @map("shop_id")
+  shop   MerchantShop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  categoryId Int?                 @map("category_id")
+  category   ShopProductCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  productName    String  @map("product_name")
+  slug           String
+  description    String?
+  sku            String
+  brand          String?
+  unit           String  @default("PIECE") // PIECE | KG | GRAM | LITER | ML | PACK | BOX | DOZEN
+  sellingPrice   Float   @map("selling_price")
+  mrp            Float?
+  taxRate        Float   @default(0) @map("tax_rate")
+  isTaxInclusive Boolean @default(true) @map("is_tax_inclusive")
+  isActive       Boolean @default(true) @map("is_active")
+  isDeleted      Boolean @default(false) @map("is_deleted")
+
+  images       ShopProductImage[]
+  inventory    ShopInventory?
+  transactions ShopInventoryTransaction[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([shopId, slug])
+  @@unique([shopId, sku])
+  @@index([shopId, isActive, isDeleted])
+  @@index([categoryId, isActive])
+  @@map("shop_products")
+}
+
+model ShopProductImage {
+  id Int @id @default(autoincrement())
+
+  productId Int         @map("product_id")
+  product   ShopProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  storageKey String  @map("storage_key")
+  mimeType   String  @map("mime_type")
+  fileSize   Int     @map("file_size")
+  sortOrder  Int     @default(0) @map("sort_order")
+  isPrimary  Boolean @default(false) @map("is_primary")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([productId, sortOrder])
+  @@index([productId, isPrimary])
+  @@map("shop_product_images")
+}
+
+
+model ShopInventory {
+  id Int @id @default(autoincrement())
+
+  shopId Int          @map("shop_id")
+  shop   MerchantShop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  productId Int         @unique @map("product_id")
+  product   ShopProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  quantityOnHand    Decimal @default(0) @map("quantity_on_hand") @db.Decimal(12, 3)
+  reservedQuantity  Decimal @default(0) @map("reserved_quantity") @db.Decimal(12, 3)
+  lowStockThreshold Decimal @default(5) @map("low_stock_threshold") @db.Decimal(12, 3)
+  isAvailable       Boolean @default(false) @map("is_available")
+
+  transactions ShopInventoryTransaction[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([shopId, productId])
+  @@index([shopId, isAvailable])
+  @@index([shopId, quantityOnHand])
+  @@map("shop_inventories")
+}
+
+model ShopInventoryTransaction {
+  id Int @id @default(autoincrement())
+
+  shopId Int          @map("shop_id")
+  shop   MerchantShop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  productId Int         @map("product_id")
+  product   ShopProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  inventoryId Int           @map("inventory_id")
+  inventory   ShopInventory @relation(fields: [inventoryId], references: [id], onDelete: Cascade)
+
+  transactionType   String  @map("transaction_type") // OPENING_STOCK | STOCK_ADDED | STOCK_REMOVED | DAMAGED | EXPIRED | MANUAL_CORRECTION
+  quantity          Decimal @db.Decimal(12, 3)
+  previousQuantity  Decimal @map("previous_quantity") @db.Decimal(12, 3)
+  newQuantity       Decimal @map("new_quantity") @db.Decimal(12, 3)
+  reason            String
+  notes             String?
+  performedByUserId Int?    @map("performed_by_user_id")
+  actorType         String  @map("actor_type") // MERCHANT | SUPPLIER
+  referenceId       String? @map("reference_id")
+  clientRequestId   String? @map("client_request_id")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([shopId, productId, clientRequestId])
+  @@index([shopId, createdAt])
+  @@index([productId, createdAt])
+  @@index([inventoryId, createdAt])
+  @@map("shop_inventory_transactions")
 }

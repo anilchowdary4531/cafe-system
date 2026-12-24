@@ -8,50 +8,25 @@ import authorizeRoles from "../middleware/rbacGuard.js";
 import prisma from "../prisma.js";
 
 export default async function supplierProductRoutes(app) {
-    const authSupplier = authorizeRoles("SUPPLIER", "SUPER_ADMIN", "OWNER", "MANAGER", "ADMIN", "STAFF", "USER");
+    const authSupplier = authorizeRoles("SUPPLIER", "SUPER_ADMIN");
 
     const resolveSupplierId = async (req) => {
-        if (req.user?.supplierId) return Number(req.user.supplierId);
-
-        const userEmail = req.user?.email;
-        const userPhone = req.user?.phone;
-        const userId = req.user?.id;
-
-        if (userId) {
-            const directSupplier = await prisma.supplier.findUnique({ where: { id: Number(userId) } }).catch(() => null);
-            if (directSupplier) return directSupplier.id;
+        const role = String(req.user?.role || "").toUpperCase();
+        if (role === "SUPPLIER") {
+            const sid = Number(req.user?.supplierId || 0);
+            if (!sid) {
+                throw { statusCode: 401, message: "Authenticated supplier identity is missing" };
+            }
+            return sid;
         }
-
-        const matchedSupplier = await prisma.supplier.findFirst({
-            where: {
-                OR: [
-                    ...(userEmail ? [{ email: userEmail }] : []),
-                    ...(userPhone ? [{ phone: userPhone }] : []),
-                ],
-            },
-        }).catch(() => null);
-
-        if (matchedSupplier) return matchedSupplier.id;
-
-        const firstSupplier = await prisma.supplier.findFirst({ orderBy: { id: "asc" } }).catch(() => null);
-        if (firstSupplier) return firstSupplier.id;
-
-        const createdSupplier = await prisma.supplier.create({
-            data: {
-                email: userEmail || `supplier_${Date.now()}@tiffzy.com`,
-                phone: userPhone || `9999${Math.floor(100000 + Math.random() * 900000)}`,
-                passwordHash: "$2a$10$defaultHashForAutoSupplierAccountCreation",
-                status: "ACTIVE",
-                isVerified: true,
-                profile: {
-                    create: {
-                        businessName: "Tiffzy Verified Supplier",
-                    },
-                },
-            },
-        });
-
-        return createdSupplier.id;
+        if (role === "SUPER_ADMIN") {
+            const sid = Number(req.query?.supplierId || req.body?.supplierId || 0);
+            if (!sid) {
+                throw { statusCode: 400, message: "supplierId is required for Super Admin" };
+            }
+            return sid;
+        }
+        throw { statusCode: 403, message: "Forbidden" };
     };
 
     const createProductHandler = async (req, reply) => {
@@ -87,7 +62,9 @@ export default async function supplierProductRoutes(app) {
 
     const getProductHandler = async (req, reply) => {
         try {
-            const product = await getSupplierProductById(req.params.id);
+            const role = String(req.user?.role || "").toUpperCase();
+            const scopedSupplierId = role === "SUPPLIER" ? await resolveSupplierId(req) : null;
+            const product = await getSupplierProductById(req.params.id, scopedSupplierId);
             return reply.code(200).send({ product });
         } catch (err) {
             return reply.code(err.statusCode || 500).send({ error: err.message || "Product not found" });

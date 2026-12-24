@@ -8,6 +8,7 @@ import {
     logoutSupplier,
 } from "../services/supplierAuthService.js";
 import rateLimiter from "../middleware/rateLimiter.js";
+import prisma from "../prisma.js";
 
 export default async function supplierAuthRoutes(app) {
     const registerHandler = async (req, reply) => {
@@ -49,7 +50,12 @@ export default async function supplierAuthRoutes(app) {
             });
 
             const refreshToken = app.jwt.sign(
-                { supplierId: supplierData.supplierId, role: "SUPPLIER", isRefresh: true },
+                {
+                    supplierId: supplierData.supplierId,
+                    role: "SUPPLIER",
+                    sessionVersion: supplierData.sessionVersion,
+                    isRefresh: true,
+                },
                 { expiresIn: "30d" }
             );
 
@@ -72,13 +78,29 @@ export default async function supplierAuthRoutes(app) {
             }
 
             const decoded = app.jwt.verify(refreshToken);
-            if (!decoded || decoded.role !== "SUPPLIER" || !decoded.isRefresh) {
+            if (!decoded || decoded.role !== "SUPPLIER" || !decoded.isRefresh || !decoded.supplierId) {
                 return reply.code(401).send({ error: "Invalid refresh token" });
             }
 
+            const supplier = await prisma.supplier.findUnique({
+                where: { id: Number(decoded.supplierId) },
+                select: { id: true, email: true, phone: true, status: true, isVerified: true, sessionVersion: true },
+            });
+
+            if (!supplier || !supplier.isVerified || supplier.status !== "ACTIVE") {
+                return reply.code(403).send({ error: "Supplier account is not active" });
+            }
+
+            if (decoded.sessionVersion !== undefined && Number(supplier.sessionVersion) !== Number(decoded.sessionVersion)) {
+                return reply.code(401).send({ error: "Refresh session has been invalidated" });
+            }
+
             const newAccessToken = app.jwt.sign({
-                supplierId: decoded.supplierId,
+                supplierId: supplier.id,
+                email: supplier.email,
+                phone: supplier.phone,
                 role: "SUPPLIER",
+                sessionVersion: supplier.sessionVersion,
             });
 
             return reply.code(200).send({ token: newAccessToken });
@@ -107,8 +129,15 @@ export default async function supplierAuthRoutes(app) {
 
     const logoutHandler = async (req, reply) => {
         try {
-            const { supplierId } = req.body || {};
-            await logoutSupplier(supplierId);
+            await req.jwtVerify();
+        } catch {
+            return reply.code(401).send({ error: "Authentication required" });
+        }
+        try {
+            if (String(req.user?.role || "").toUpperCase() !== "SUPPLIER" || !req.user?.supplierId) {
+                return reply.code(403).send({ error: "Supplier authentication required" });
+            }
+            await logoutSupplier(Number(req.user.supplierId));
             return reply.code(200).send({ message: "Supplier logout successful" });
         } catch (err) {
             return reply.code(500).send({ error: "Logout failed" });

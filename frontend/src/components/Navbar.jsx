@@ -111,6 +111,14 @@ export default function Navbar() {
 
             <div className="flex w-full flex-wrap items-center justify-between gap-2 md:w-auto md:justify-end md:gap-4">
                 {!isStaff && !isProfilePage && <RestaurantSelector variant="compact" />}
+                {!isStaff && !isProfilePage && (
+                    <Link
+                        to="/shops"
+                        className="theme-soft-button inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold"
+                    >
+                        Shops
+                    </Link>
+                )}
                 {isStaff && <ThemeSelector />}
 
                 {staffLinks.map((link) => (

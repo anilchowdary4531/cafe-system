@@ -271,4 +271,43 @@ interface ApiService {
         @Query("page") page: Int = 1,
         @Query("limit") limit: Int = 20
     ): MenuItemReviewsResponse
+
+    @GET("customer/shops/categories")
+    suspend fun getCustomerShopCategories(): ShopCategoriesResponse
+
+    @GET("customer/shops/nearby")
+    suspend fun getNearbyCustomerShops(
+        @Query("lat") lat: Double,
+        @Query("lng") lng: Double,
+        @Query("radiusKm") radiusKm: Double = 15.0,
+        @Query("categoryId") categoryId: Int? = null,
+        @Query("q") query: String? = null,
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 20
+    ): NearbyShopsResponse
+
+    @GET("customer/shops/search")
+    suspend fun searchCustomerShops(
+        @Query("q") query: String? = null,
+        @Query("categoryId") categoryId: Int? = null,
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 20
+    ): NearbyShopsResponse
+
+    @GET("customer/shops/{shopId}/products")
+    suspend fun getCustomerShopProducts(
+        @Path("shopId") shopId: Int,
+        @Query("q") query: String? = null,
+        @Query("categoryId") categoryId: Int? = null,
+        @Query("inStockOnly") inStockOnly: Boolean? = null,
+        @Query("sortBy") sortBy: String = "newest",
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 20
+    ): ShopProductsResponse
+
+    @GET("customer/shops/{shopId}/products/{productId}")
+    suspend fun getCustomerShopProductDetail(
+        @Path("shopId") shopId: Int,
+        @Path("productId") productId: Int
+    ): ShopProductDetailResponse
 }

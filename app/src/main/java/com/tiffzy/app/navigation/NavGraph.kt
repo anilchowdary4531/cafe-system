@@ -40,6 +40,10 @@ import com.tiffzy.app.ui.customer.order.OrderSuccessScreen
 import com.tiffzy.app.ui.customer.order.OrdersScreen
 import com.tiffzy.app.ui.customer.order.OrderDetailScreen
 import com.tiffzy.app.ui.customer.review.OrderReviewScreen
+import com.tiffzy.app.ui.customer.shop.ShopDiscoveryScreen
+import com.tiffzy.app.ui.customer.shop.ShopCatalogueScreen
+import com.tiffzy.app.ui.customer.shop.ShopProductDetailScreen
+import com.tiffzy.app.ui.customer.shop.ShopDiscoveryViewModel
 import com.tiffzy.app.ui.customer.order.OrderTrackingScreen
 import com.tiffzy.app.ui.customer.profile.ProfileScreen
 import com.tiffzy.app.ui.customer.profile.EditProfileScreen
@@ -116,6 +120,12 @@ object Routes {
     const val CompleteProfile = "complete_profile"
     const val Wallet = "wallet"
     const val Web = "web/{title}/{url}"
+    const val Shops = "shops"
+    const val ShopCatalogue = "shops/{shopId}"
+    const val ShopProductDetail = "shops/{shopId}/products/{productId}"
+
+    fun shopCatalogue(shopId: Int) = "shops/$shopId"
+    fun shopProductDetail(shopId: Int, productId: Int) = "shops/$shopId/products/$productId"
     
     fun restaurantDetail(slug: String) = "restaurant/$slug"
     fun menu(slug: String) = "menu/$slug"
@@ -666,6 +676,47 @@ fun NavGraph(
                 title = title,
                 url = url,
                 token = tokenState,
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(Routes.Shops) {
+            val shopVm: ShopDiscoveryViewModel = viewModel()
+            ShopDiscoveryScreen(
+                viewModel = shopVm,
+                onBack = { navController.popBackStack() },
+                onShopClick = { shopId -> navController.navigate(Routes.shopCatalogue(shopId)) }
+            )
+        }
+
+        composable(
+            route = Routes.ShopCatalogue,
+            arguments = listOf(navArgument("shopId") { type = NavType.IntType })
+        ) { backStackEntry ->
+            val shopId = backStackEntry.arguments?.getInt("shopId") ?: 0
+            val shopVm: ShopDiscoveryViewModel = viewModel()
+            ShopCatalogueScreen(
+                shopId = shopId,
+                viewModel = shopVm,
+                onBack = { navController.popBackStack() },
+                onProductClick = { productId -> navController.navigate(Routes.shopProductDetail(shopId, productId)) }
+            )
+        }
+
+        composable(
+            route = Routes.ShopProductDetail,
+            arguments = listOf(
+                navArgument("shopId") { type = NavType.IntType },
+                navArgument("productId") { type = NavType.IntType }
+            )
+        ) { backStackEntry ->
+            val shopId = backStackEntry.arguments?.getInt("shopId") ?: 0
+            val productId = backStackEntry.arguments?.getInt("productId") ?: 0
+            val shopVm: ShopDiscoveryViewModel = viewModel()
+            ShopProductDetailScreen(
+                shopId = shopId,
+                productId = productId,
+                viewModel = shopVm,
                 onBack = { navController.popBackStack() }
             )
         }

@@ -140,7 +140,7 @@ export async function createSupplierProduct(supplierId, data) {
     return getSupplierProductById(product.id);
 }
 
-export async function getSupplierProductById(productId) {
+export async function getSupplierProductById(productId, scopedSupplierId = null) {
     const id = Number(productId);
     if (!id) throw { statusCode: 400, message: "Invalid product ID" };
 
@@ -159,6 +159,9 @@ export async function getSupplierProductById(productId) {
     });
 
     if (!product || product.isDeleted) throw { statusCode: 404, message: "Supply product not found" };
+    if (scopedSupplierId !== null && Number(product.supplierId) !== Number(scopedSupplierId)) {
+        throw { statusCode: 404, message: "Supply product not found" };
+    }
 
     const currentPrice = product.prices[0] || { basePrice: 0, taxPercent: 5 };
     const currentDiscount = product.discounts[0] || null;

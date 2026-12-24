@@ -10,6 +10,20 @@ import {
 
 let isRefreshingStaff = false;
 let staffRefreshQueue = [];
+let isRefreshingSupplier = false;
+let supplierRefreshQueue = [];
+
+const flushSupplierQueue = (error, token = null) => {
+    const queue = supplierRefreshQueue;
+    supplierRefreshQueue = [];
+    queue.forEach(({ resolve, reject }) => {
+        if (error) {
+            reject(error);
+        } else {
+            resolve(token);
+        }
+    });
+};
 
 const processStaffQueue = (error, token = null) => {
     staffRefreshQueue.forEach((prom) => {
@@ -74,8 +88,12 @@ export const resolveEndpointScope = (config) => {
         return "customer";
     }
 
-    // 3. Supplier Paths
+    // 3. Supplier, Partner & Shop Paths
     if (
+        path.startsWith("/partner") ||
+        path.startsWith("/api/partner") ||
+        path.startsWith("/shop") ||
+        path.startsWith("/api/shop") ||
         path.startsWith("/supplier") ||
         path.startsWith("/api/supplier") ||
         path.startsWith("/suppliers") ||
@@ -83,6 +101,18 @@ export const resolveEndpointScope = (config) => {
         path.startsWith("/supply-chat") ||
         path.startsWith("/api/supply-chat")
     ) {
+        if (
+            path.startsWith("/partner") ||
+            path.startsWith("/api/partner") ||
+            path.startsWith("/shop") ||
+            path.startsWith("/api/shop")
+        ) {
+            const hasSupplierToken =
+                typeof localStorage !== "undefined" && Boolean(localStorage.getItem("supplierToken"));
+            if (hasSupplierToken) return "supplier";
+            const activeStaff = getActiveStaffSession();
+            if (activeStaff?.token) return "staff";
+        }
         return "supplier";
     }
 
@@ -110,11 +140,20 @@ export const resolveEndpointScope = (config) => {
         return "staff";
     }
 
-    // 5. Notifications endpoint (dual-use)
+    // 5. Notifications endpoint (multi-actor: respect active portal route or explicit scope)
     if (path.startsWith("/api/notifications") || path.startsWith("/notifications")) {
+        const currentPath =
+            typeof window !== "undefined" && window.location?.pathname
+                ? String(window.location.pathname).toLowerCase()
+                : "";
+        const hasSupplierToken =
+            typeof localStorage !== "undefined" && Boolean(localStorage.getItem("supplierToken"));
+        if (currentPath.startsWith("/supplier") && hasSupplierToken) {
+            return "supplier";
+        }
         const activeStaff = getActiveStaffSession();
         if (activeStaff?.token) return "staff";
-        if (typeof localStorage !== "undefined" && localStorage.getItem("supplierToken")) return "supplier";
+        if (hasSupplierToken) return "supplier";
         if (typeof localStorage !== "undefined" && localStorage.getItem("customerToken")) return "customer";
         return "staff";
     }
@@ -207,23 +246,92 @@ export const handleAuth401 = (error) => {
         }
 
         if (scope === "supplier") {
-            try {
-                if (typeof localStorage !== "undefined") {
-                    localStorage.removeItem("supplierToken");
-                    localStorage.removeItem("supplier");
-                    localStorage.removeItem("supplier_refresh_token");
+            const requestUrl = pathFromUrl(originalRequest?.url).toLowerCase();
+            const isRefreshCall =
+                requestUrl.includes("/auth/supplier/refresh") ||
+                requestUrl.includes("/supplier/refresh") ||
+                Boolean(originalRequest?._isSupplierRefresh);
+
+            const refreshToken =
+                typeof localStorage !== "undefined" ? localStorage.getItem("supplier_refresh_token") : null;
+
+            const clearAndLogoutSupplier = () => {
+                try {
+                    if (typeof localStorage !== "undefined") {
+                        localStorage.removeItem("supplierToken");
+                        localStorage.removeItem("supplier");
+                        localStorage.removeItem("supplier_refresh_token");
+                    }
+                } catch {
+                    // Ignore storage errors in non-browser envs
                 }
-            } catch {
-                // Ignore storage errors in non-browser envs
-            }
-            try {
-                if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
-                    window.dispatchEvent(new CustomEvent("auth:logout", { detail: { scope: "supplier" } }));
+                try {
+                    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+                        window.dispatchEvent(new CustomEvent("auth:logout", { detail: { scope: "supplier" } }));
+                    }
+                } catch {
+                    // Ignore event errors in non-browser envs
                 }
-            } catch {
-                // Ignore event errors in non-browser envs
+            };
+
+            if (isRefreshCall || originalRequest?._retry || !refreshToken) {
+                clearAndLogoutSupplier();
+                return Promise.reject(error);
             }
-            return Promise.reject(error);
+
+            if (isRefreshingSupplier) {
+                return new Promise((resolve, reject) => {
+                    supplierRefreshQueue.push({ resolve, reject });
+                }).then((newToken) => {
+                    const retriedConfig = {
+                        ...originalRequest,
+                        _retry: true,
+                        headers: {
+                            ...(originalRequest.headers || {}),
+                            Authorization: `Bearer ${newToken}`,
+                        },
+                    };
+                    return axios.request(retriedConfig);
+                });
+            }
+
+            isRefreshingSupplier = true;
+            originalRequest._retry = true;
+
+            return axios
+                .post(
+                    `${API}/auth/supplier/refresh`,
+                    { refreshToken },
+                    { _isSupplierRefresh: true, authScope: "public" }
+                )
+                .then((res) => {
+                    const newToken = res?.data?.token;
+                    if (!newToken) {
+                        throw new Error("Missing token in supplier refresh response");
+                    }
+                    if (typeof localStorage !== "undefined") {
+                        localStorage.setItem("supplierToken", newToken);
+                    }
+                    flushSupplierQueue(null, newToken);
+
+                    const retriedConfig = {
+                        ...originalRequest,
+                        _retry: true,
+                        headers: {
+                            ...(originalRequest.headers || {}),
+                            Authorization: `Bearer ${newToken}`,
+                        },
+                    };
+                    return axios.request(retriedConfig);
+                })
+                .catch((refreshErr) => {
+                    flushSupplierQueue(refreshErr, null);
+                    clearAndLogoutSupplier();
+                    return Promise.reject(refreshErr);
+                })
+                .finally(() => {
+                    isRefreshingSupplier = false;
+                });
         }
 
         // Staff / Super Admin Scope

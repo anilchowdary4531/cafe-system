@@ -217,32 +217,6 @@ export async function verifySupplierOtp({ email, phone, otp }) {
         throw { statusCode: 404, message: "Supplier account not found with this email" };
     }
 
-    // Master Dev OTP override (123456) for instant testing & activation
-    if (cleanOtp === "123456") {
-        const updatedSupplier = await prisma.supplier.update({
-            where: { id: supplier.id },
-            data: {
-                isVerified: true,
-                status: supplier.status === "PENDING" ? "ACTIVE" : supplier.status,
-            },
-            include: { profile: true },
-        });
-
-        await prisma.authOtp.deleteMany({
-            where: { actorType: "SUPPLIER", phone: { in: [cleanEmail, supplier.phone] } },
-        }).catch(() => {});
-
-        return {
-            supplierId: updatedSupplier.id,
-            email: updatedSupplier.email,
-            phone: updatedSupplier.phone,
-            status: updatedSupplier.status,
-            isVerified: updatedSupplier.isVerified,
-            businessName: updatedSupplier.profile?.businessName || "",
-            message: "OTP verified successfully. Supplier account activated.",
-        };
-    }
-
     const searchKeys = [
         ...(cleanEmail ? [cleanEmail] : []),
         ...(cleanPhone ? [cleanPhone] : []),
@@ -269,9 +243,7 @@ export async function verifySupplierOtp({ email, phone, otp }) {
         throw { statusCode: 429, message: "Too many failed OTP attempts. Account temporarily locked." };
     }
 
-    const isDev = process.env.NODE_ENV !== "production";
-    const isMasterDevOtp = isDev && cleanOtp === "123456";
-    const isMatch = isMasterDevOtp || (await bcrypt.compare(cleanOtp, otpRecord.otpHash));
+    const isMatch = await bcrypt.compare(cleanOtp, otpRecord.otpHash);
 
     if (!isMatch) {
         await prisma.authOtp.update({
@@ -328,6 +300,14 @@ export async function loginSupplier({ email, password }) {
 
     if (supplier.status === "BLOCKED" || supplier.status === "SUSPENDED") {
         throw { statusCode: 403, message: `Account is ${supplier.status.toLowerCase()}. Contact support.` };
+    }
+
+    if (!supplier.isVerified || supplier.status === "PENDING") {
+        throw { statusCode: 403, message: "Account is pending verification. Please verify your OTP first." };
+    }
+
+    if (supplier.status !== "ACTIVE") {
+        throw { statusCode: 403, message: `Account is ${String(supplier.status || "inactive").toLowerCase()}. Contact support.` };
     }
 
     const isPasswordValid = await bcrypt.compare(password, supplier.passwordHash);
@@ -449,9 +429,7 @@ export async function resetSupplierPassword({ email, phone, otp, newPassword }) 
         throw { statusCode: 400, message: "OTP has expired. Please request a new OTP." };
     }
 
-    const isDev = process.env.NODE_ENV !== "production";
-    const isMasterDevOtp = isDev && (cleanOtp === "123456" || cleanOtp === "000000");
-    const isMatch = isMasterDevOtp || (await bcrypt.compare(cleanOtp, otpRecord.otpHash));
+    const isMatch = await bcrypt.compare(cleanOtp, otpRecord.otpHash);
 
     if (!isMatch) {
         throw { statusCode: 400, message: "Invalid OTP code" };

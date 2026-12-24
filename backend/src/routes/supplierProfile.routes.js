@@ -7,11 +7,26 @@ import {
 import authorizeRoles from "../middleware/rbacGuard.js";
 
 export default async function supplierProfileRoutes(app) {
-    const authSupplier = authorizeRoles("SUPPLIER", "SUPER_ADMIN", "OWNER", "MANAGER", "ADMIN", "STAFF", "USER");
+    const authSupplier = authorizeRoles("SUPPLIER", "SUPER_ADMIN");
+
+    const resolveAuthenticatedSupplierId = (req) => {
+        const role = String(req.user?.role || "").toUpperCase();
+        if (role === "SUPPLIER") {
+            const sid = Number(req.user?.supplierId || 0);
+            if (!sid) throw { statusCode: 401, message: "Supplier identity missing in token" };
+            return sid;
+        }
+        if (role === "SUPER_ADMIN") {
+            const sid = Number(req.query?.supplierId || req.body?.supplierId || 0);
+            if (!sid) throw { statusCode: 400, message: "supplierId is required for Super Admin" };
+            return sid;
+        }
+        throw { statusCode: 403, message: "Forbidden" };
+    };
 
     const getProfileHandler = async (req, reply) => {
         try {
-            const supplierId = req.user?.supplierId || req.user?.id;
+            const supplierId = resolveAuthenticatedSupplierId(req);
             const profile = await getSupplierProfile(supplierId);
             return reply.code(200).send(profile);
         } catch (err) {
@@ -21,7 +36,7 @@ export default async function supplierProfileRoutes(app) {
 
     const updateProfileHandler = async (req, reply) => {
         try {
-            const supplierId = req.user?.supplierId || req.user?.id;
+            const supplierId = resolveAuthenticatedSupplierId(req);
             const updated = await updateSupplierProfile(supplierId, req.body || {});
             return reply.code(200).send({ message: "Supplier profile updated successfully", profile: updated });
         } catch (err) {
@@ -31,7 +46,7 @@ export default async function supplierProfileRoutes(app) {
 
     const addAddressHandler = async (req, reply) => {
         try {
-            const supplierId = req.user?.supplierId || req.user?.id;
+            const supplierId = resolveAuthenticatedSupplierId(req);
             const address = await addSupplierAddress(supplierId, req.body || {});
             return reply.code(201).send({ message: "Address added successfully", address });
         } catch (err) {
@@ -41,7 +56,7 @@ export default async function supplierProfileRoutes(app) {
 
     const updateAddressHandler = async (req, reply) => {
         try {
-            const supplierId = req.user?.supplierId || req.user?.id;
+            const supplierId = resolveAuthenticatedSupplierId(req);
             const addressId = req.params?.addressId;
             const address = await updateSupplierAddress(supplierId, addressId, req.body || {});
             return reply.code(200).send({ message: "Address updated successfully", address });

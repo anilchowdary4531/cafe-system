@@ -11,6 +11,7 @@ import {
     Heart,
     MapPin,
     Navigation,
+    Package,
     Plus,
     QrCode,
     Receipt,
@@ -383,6 +384,16 @@ export default function RestaurantChooser() {
                                 compact
                                 className="shrink-0"
                             />
+
+                            {/* Supplies Marketplace */}
+                            <Link
+                                to="/supplies"
+                                aria-label="Supplies"
+                                className="chooser-chip theme-soft-button inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#fe5102]/10 px-2.5 py-2 text-xs font-bold text-[#fe5102] hover:bg-[#fe5102]/20 sm:px-3"
+                            >
+                                <Package size={15} className="shrink-0 text-[#fe5102]" />
+                                <span>Supplies</span>
+                            </Link>
 
                             {/* Notification Bell */}
                             <CustomerNotificationBell className="shrink-0" />

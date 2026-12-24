@@ -157,11 +157,25 @@ test("Phase 4 — Supplier Authentication Integration Tests", async (t) => {
         assert.equal(loginRes.statusCode, 200);
     });
 
-    await t.test("POST /auth/supplier/logout — should logout supplier", async () => {
-        const res = await app.inject({
+    await t.test("POST /auth/supplier/logout — should reject unauthenticated logout and logout authenticated supplier", async () => {
+        const unauthRes = await app.inject({
             method: "POST",
             url: "/auth/supplier/logout",
             payload: { supplierId: testSupplierId },
+        });
+        assert.equal(unauthRes.statusCode, 401);
+
+        const loginForLogout = await app.inject({
+            method: "POST",
+            url: "/auth/supplier/login",
+            payload: { email: testEmail, password: "NewSecretPassword2026!" },
+        });
+        const logoutToken = loginForLogout.json().token;
+
+        const res = await app.inject({
+            method: "POST",
+            url: "/auth/supplier/logout",
+            headers: { authorization: `Bearer ${logoutToken}` },
         });
 
         assert.equal(res.statusCode, 200);

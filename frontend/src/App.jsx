@@ -105,6 +105,14 @@ import OwnerSupplyChainIntelligence from "./pages/admin/OwnerSupplyChainIntellig
 import OwnerSupplyChainRecipes from "./pages/admin/OwnerSupplyChainRecipes";
 import OwnerSupplyChainMarketplace from "./pages/admin/OwnerSupplyChainMarketplace";
 import SuperAdminSupplyChain from "./pages/super-admin/SuperAdminSupplyChain";
+import SuperAdminShopApplications from "./pages/super-admin/SuperAdminShopApplications";
+import ShopRegistration from "./pages/shop/ShopRegistration";
+import ShopPendingApproval from "./pages/shop/ShopPendingApproval";
+import ShopRejected from "./pages/shop/ShopRejected";
+import ShopSuspended from "./pages/shop/ShopSuspended";
+import ShopProfile from "./pages/shop/ShopProfile";
+import ShopProducts from "./pages/shop/ShopProducts";
+import ShopInventory from "./pages/shop/ShopInventory";
 import NewOrder from "./pages/admin/NewOrder.jsx";
 import PaymentSuccess from "./pages/admin/PaymentSuccess.jsx";
 import Kitchen from "./pages/Kitchen.jsx";
@@ -128,6 +136,12 @@ import DriverDeliveryStudio from "./pages/driver/DriverDeliveryStudio.jsx";
 import TrackOrderPage from "./pages/customer/TrackOrderPage.jsx";
 import CustomerQrLandingPage from "./pages/customer/CustomerQrLandingPage.jsx";
 import CustomerDigitalMenuPage from "./pages/customer/CustomerDigitalMenuPage.jsx";
+import CustomerShopsDiscovery from "./pages/customer/CustomerShopsDiscovery.jsx";
+import CustomerShopCatalogue from "./pages/customer/CustomerShopCatalogue.jsx";
+import CustomerShopProductDetail from "./pages/customer/CustomerShopProductDetail.jsx";
+import SuppliesMarketplace from "./pages/supplies/SuppliesMarketplace.jsx";
+import SupplyProductDetail from "./pages/supplies/SupplyProductDetail.jsx";
+import SupplySupplierDetail from "./pages/supplies/SupplySupplierDetail.jsx";
 
 export default function App() {
     const location = useLocation();
@@ -692,6 +706,13 @@ export default function App() {
                     {/* ================================= */}
 
                     <Route path="/r/:slug" element={<Landing />} />
+                    <Route path="/shops" element={<CustomerShopsDiscovery />} />
+                    <Route path="/shops/:shopId" element={<CustomerShopCatalogue />} />
+                    <Route path="/shops/:shopId/products/:productId" element={<CustomerShopProductDetail />} />
+                    <Route path="/supplies" element={<SuppliesMarketplace />} />
+                    <Route path="/supplies/category/:categoryId" element={<SuppliesMarketplace />} />
+                    <Route path="/supplies/product/:productId" element={<SupplyProductDetail />} />
+                    <Route path="/supplies/supplier/:supplierId" element={<SupplySupplierDetail />} />
                     <Route path="/r/:slug/tobacco" element={<TobaccoPage />} />
                     <Route path="/r/:slug/menu" element={<RestaurantPublicMenu key={`${location.pathname}${location.search}`} />} />
                     <Route path="/m/:slug/tobacco" element={<TobaccoPage />} />
@@ -896,11 +917,76 @@ export default function App() {
                         }
                     />
                     <Route
+                        path="/partner"
+                        element={
+                            <SupplierProtectedRoute>
+                                <SupplierDashboard />
+                            </SupplierProtectedRoute>
+                        }
+                    />
+                    <Route
                         path="/super-admin/supply"
                         element={
                             <ProtectedRoute role="SUPER_ADMIN">
                                 <SuperAdminSupplyChain />
                             </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/super-admin/shops"
+                        element={
+                            <ProtectedRoute role="SUPER_ADMIN">
+                                <SuperAdminShopApplications />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route path="/shop/register" element={<ShopRegistration />} />
+                    <Route
+                        path="/shop/pending-approval"
+                        element={
+                            <SupplierProtectedRoute allowMerchant>
+                                <ShopPendingApproval />
+                            </SupplierProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/shop/rejected"
+                        element={
+                            <SupplierProtectedRoute allowMerchant>
+                                <ShopRejected />
+                            </SupplierProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/shop/suspended"
+                        element={
+                            <SupplierProtectedRoute allowMerchant>
+                                <ShopSuspended />
+                            </SupplierProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/shop/profile"
+                        element={
+                            <SupplierProtectedRoute allowMerchant>
+                                <ShopProfile />
+                            </SupplierProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/shop/products"
+                        element={
+                            <SupplierProtectedRoute allowMerchant>
+                                <ShopProducts />
+                            </SupplierProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/shop/inventory"
+                        element={
+                            <SupplierProtectedRoute allowMerchant>
+                                <ShopInventory />
+                            </SupplierProtectedRoute>
                         }
                     />
 
