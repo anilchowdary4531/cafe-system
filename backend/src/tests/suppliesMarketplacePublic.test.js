@@ -122,4 +122,75 @@ describe("B2B Supplies Marketplace — Public Discovery & Protected Purchasing (
     });
     assert.equal(custCart.statusCode, 403);
   });
+
+  it("resolves buyer-capabilities accurately for visitors, customers, and verified restaurant owners", async () => {
+    const anonCap = await app.inject({ method: "GET", url: "/api/supplies/buyer-capabilities" });
+    assert.equal(anonCap.statusCode, 200);
+    assert.equal(anonCap.json().authenticated, false);
+    assert.equal(anonCap.json().canPurchaseWholesale, false);
+
+    const customerToken = app.jwt.sign({ customerId: 101, type: "customer", role: "CUSTOMER" });
+    const custCap = await app.inject({
+      method: "GET",
+      url: "/api/supplies/buyer-capabilities",
+      headers: { authorization: `Bearer ${customerToken}` },
+    });
+    assert.equal(custCap.statusCode, 200);
+    assert.equal(custCap.json().authenticated, true);
+    assert.equal(custCap.json().actorType, "CUSTOMER");
+    assert.equal(custCap.json().canPurchaseWholesale, false);
+
+    const restaurant = await prisma.restaurant.create({
+      data: {
+        name: "Test Buyer Restaurant",
+        slug: `test-buyer-rest-${Date.now()}`,
+        isActive: true,
+      },
+    });
+    const ownerUser = await prisma.user.create({
+      data: {
+        name: "Test Supplies Owner",
+        email: `sup-owner-${Date.now()}@tiffzy.test`,
+        password: "hash",
+        role: "OWNER",
+        restaurantId: restaurant.id,
+        isActive: true,
+        sessionVersion: 2,
+      },
+    });
+    try {
+      const ownerToken = app.jwt.sign({
+        id: ownerUser.id,
+        role: "OWNER",
+        restaurantId: restaurant.id,
+        sessionVersion: 2,
+      });
+      const ownerCap = await app.inject({
+        method: "GET",
+        url: "/api/supplies/buyer-capabilities",
+        headers: { authorization: `Bearer ${ownerToken}` },
+      });
+      assert.equal(ownerCap.statusCode, 200);
+      assert.equal(ownerCap.json().authenticated, true);
+      assert.equal(ownerCap.json().role, "OWNER");
+      assert.equal(ownerCap.json().canPurchaseWholesale, true);
+
+      const staleToken = app.jwt.sign({
+        id: ownerUser.id,
+        role: "OWNER",
+        restaurantId: restaurant.id,
+        sessionVersion: 1,
+      });
+      const staleCap = await app.inject({
+        method: "GET",
+        url: "/api/supplies/buyer-capabilities",
+        headers: { authorization: `Bearer ${staleToken}` },
+      });
+      assert.equal(staleCap.json().authenticated, false);
+      assert.equal(staleCap.json().canPurchaseWholesale, false);
+    } finally {
+      await prisma.user.delete({ where: { id: ownerUser.id } }).catch(() => {});
+      await prisma.restaurant.delete({ where: { id: restaurant.id } }).catch(() => {});
+    }
+  });
 });

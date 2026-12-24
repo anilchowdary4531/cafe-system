@@ -8,6 +8,70 @@ function slugify(text) {
         .replace(/(^-|-$)+/g, "");
 }
 
+export const DISCRETE_SUPPLY_UNITS = new Set([
+    "PACK",
+    "PIECE",
+    "BOX",
+    "TIN",
+    "BAG",
+    "CASE",
+    "BOTTLE",
+    "CAN",
+    "JAR",
+    "DOZEN",
+    "UNIT",
+    "CARTON",
+    "TRAY",
+    "ROLL",
+]);
+
+export function validateSupplyOrderQuantity(product, rawQuantity, { enforceMoq = true } = {}) {
+    if (!product || product.isDeleted || product.status !== "APPROVED" || !product.availability) {
+        throw { statusCode: 400, message: "This product is currently unavailable" };
+    }
+    if (product.supplierStatus && product.supplierStatus !== "ACTIVE") {
+        throw { statusCode: 400, message: "Supplier is currently not eligible for orders" };
+    }
+
+    const qty = Number(rawQuantity);
+    if (!Number.isFinite(qty) || qty <= 0) {
+        throw { statusCode: 400, message: "Valid quantity is required" };
+    }
+
+    const unitUpper = String(product.unit || "UNIT").toUpperCase();
+    if (DISCRETE_SUPPLY_UNITS.has(unitUpper) && !Number.isInteger(qty)) {
+        throw { statusCode: 400, message: `Quantity for ${product.name} (${product.unit}) must be a whole number` };
+    }
+
+    const minQty = enforceMoq ? Number(product.moq || 1) : 1;
+    if (qty < minQty) {
+        throw {
+            statusCode: 400,
+            message: enforceMoq
+                ? `Minimum order quantity (MOQ) for ${product.name} is ${minQty} ${product.unit}`
+                : `Minimum order quantity for ${product.name} is 1 ${product.unit}`,
+        };
+    }
+
+    const increment = Number(product.quantityIncrement || 1);
+    if (increment > 0) {
+        const steps = (qty - minQty) / increment;
+        if (Math.abs(Math.round(steps) - steps) > 1e-6) {
+            throw {
+                statusCode: 400,
+                message: `Quantity for ${product.name} must be in increments of ${increment} ${product.unit} starting from ${minQty}`,
+            };
+        }
+    }
+
+    const availableStock = Number(product.availableStock || 0);
+    if (qty > availableStock) {
+        throw { statusCode: 400, message: `Requested quantity exceeds available stock (${availableStock} ${product.unit})` };
+    }
+
+    return qty;
+}
+
 export function calculateFinalPrice(basePrice, taxPercent = 5.0, discountType = null, discountValue = 0) {
     const base = Math.max(0, Number(basePrice || 0));
     const taxRate = Math.max(0, Number(taxPercent || 0)) / 100;
@@ -173,9 +237,12 @@ export async function getSupplierProductById(productId, scopedSupplierId = null)
         currentDiscount?.value
     );
 
+    const priceWithTax = Number((pricing.basePrice * (1 + pricing.taxPercent / 100)).toFixed(2));
+
     return {
         id: product.id,
         supplierId: product.supplierId,
+        supplierStatus: product.supplier?.status || "PENDING",
         supplierName: product.supplier?.profile?.businessName || "ABC Foods",
         supplierRating: product.supplier?.profile?.rating || 4.8,
         supplierCity: product.supplier?.addresses?.[0]?.city || "Main Market",
@@ -184,13 +251,16 @@ export async function getSupplierProductById(productId, scopedSupplierId = null)
         description: product.description,
         unit: product.unit,
         moq: product.moq,
+        quantityIncrement: 1,
         availability: product.availability,
         status: product.status,
+        isDeleted: Boolean(product.isDeleted),
         category: product.category,
         images: product.images,
         primaryImage: product.images.find((img) => img.isPrimary)?.imageUrl || product.images[0]?.imageUrl || "",
         basePrice: pricing.basePrice,
         taxPercent: pricing.taxPercent,
+        priceWithTax,
         discountType: pricing.discountType,
         discountValue: pricing.discountValue,
         discountAmount: pricing.discountAmount,

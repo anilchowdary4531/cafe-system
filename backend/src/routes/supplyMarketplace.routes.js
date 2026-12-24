@@ -14,7 +14,9 @@ import { createAndDispatchNotification } from "../services/notificationService.j
 import {
     requireSupplyActor,
     requireMarketplaceBrowseActor,
+    SUPPLY_MANAGEMENT_ROLES,
 } from "../middleware/supplyAuth.js";
+import { requireStaffJwt } from "../services/staffAuthService.js";
 
 export default async function supplyMarketplaceRoutes(app) {
     const authUser = requireSupplyActor({ requiredModules: ["supply"] });
@@ -3722,6 +3724,88 @@ export default async function supplyMarketplaceRoutes(app) {
     };
     app.get("/supplies/suppliers/:supplierId", publicSupplierDetailHandler);
     app.get("/api/supplies/suppliers/:supplierId", publicSupplierDetailHandler);
+
+    // Backend-authoritative wholesale buyer capability check (supports both staffToken & customerToken)
+    const buyerCapabilitiesHandler = async (req, reply) => {
+        try {
+            await req.jwtVerify();
+        } catch {
+            return reply.code(200).send({
+                authenticated: false,
+                actorType: null,
+                role: null,
+                restaurantId: null,
+                canPurchaseWholesale: false,
+            });
+        }
+
+        if (req.user?.type === "customer") {
+            return reply.code(200).send({
+                authenticated: true,
+                actorType: "CUSTOMER",
+                role: "CUSTOMER",
+                restaurantId: null,
+                canPurchaseSupplies: true,
+                canPurchaseWholesale: false,
+            });
+        }
+
+        // Verify staff/owner JWT against DB (status, sessionVersion, role, restaurantId)
+        const role = String(req.user?.role || "").toUpperCase();
+        if (!SUPPLY_MANAGEMENT_ROLES.includes(role)) {
+            return reply.code(200).send({
+                authenticated: true,
+                actorType: "STAFF",
+                role: role || null,
+                restaurantId: req.user?.restaurantId || null,
+                canPurchaseWholesale: false,
+            });
+        }
+
+        const userId = Number(req.user?.id || req.user?.userId || 0);
+        const dbUser = userId
+            ? await prisma.user.findUnique({
+                  where: { id: userId },
+                  select: { id: true, role: true, isActive: true, sessionVersion: true, restaurantId: true },
+              })
+            : null;
+
+        if (!dbUser || !dbUser.isActive) {
+            return reply.code(200).send({
+                authenticated: false,
+                actorType: null,
+                role: null,
+                restaurantId: null,
+                canPurchaseWholesale: false,
+            });
+        }
+
+        if (req.user?.sessionVersion !== undefined && Number(dbUser.sessionVersion) !== Number(req.user.sessionVersion)) {
+            return reply.code(200).send({
+                authenticated: false,
+                actorType: null,
+                role: null,
+                restaurantId: null,
+                canPurchaseWholesale: false,
+            });
+        }
+
+        const dbRole = String(dbUser.role || "").toUpperCase();
+        const restaurantId = Number(dbUser.restaurantId || req.user?.restaurantId || 0) || null;
+        const canPurchaseWholesale =
+            SUPPLY_MANAGEMENT_ROLES.includes(dbRole) && (dbRole === "SUPER_ADMIN" || Boolean(restaurantId));
+
+        return reply.code(200).send({
+            authenticated: true,
+            actorType: "STAFF",
+            role: dbRole,
+            restaurantId,
+            canPurchaseSupplies: canPurchaseWholesale,
+            canPurchaseWholesale,
+        });
+    };
+    app.get("/supplies/buyer-capabilities", buyerCapabilitiesHandler);
+    app.get("/api/supplies/buyer-capabilities", buyerCapabilitiesHandler);
 }
 
 

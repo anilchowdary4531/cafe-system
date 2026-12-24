@@ -2,16 +2,26 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Package, ShoppingCart, Store } from "lucide-react";
 import { api } from "../../utils/apiClient";
+import { useAuth } from "../../context/AuthContext";
 import { getActiveStaffSession } from "../../utils/staffSessionStorage";
+import { useUnifiedCart } from "../../context/UnifiedCartContext";
+import UnifiedCartButton from "../../components/cart/UnifiedCartButton";
 
 const OWNER_ALLOWED_ROLES = new Set(["OWNER", "MANAGER", "SUPER_ADMIN"]);
 
 export default function SupplyProductDetail() {
   const { productId } = useParams();
   const navigate = useNavigate();
-  const staffSession = getActiveStaffSession();
+  const { user, staffToken, customer, customerToken } = useAuth();
+  const { addSupplyItem } = useUnifiedCart() || {};
+  const activeStaff = getActiveStaffSession();
+  const effectiveUser = user || activeStaff?.user || null;
+  const effectiveStaffToken = staffToken || activeStaff?.token || null;
+  const effectiveCustomerToken =
+    customerToken || (typeof window !== "undefined" ? localStorage.getItem("customerToken") : null);
+  const isAuthenticated = Boolean(effectiveStaffToken || effectiveCustomerToken || effectiveUser || customer);
   const isRestaurantBuyer = Boolean(
-    staffSession?.token && OWNER_ALLOWED_ROLES.has(String(staffSession?.user?.role || "").toUpperCase())
+    effectiveStaffToken && OWNER_ALLOWED_ROLES.has(String(effectiveUser?.role || "").toUpperCase())
   );
 
   const [product, setProduct] = useState(null);
@@ -30,18 +40,29 @@ export default function SupplyProductDetail() {
   }, [productId]);
 
   const handleOrder = async () => {
-    if (!isRestaurantBuyer) {
-      navigate(`/login?redirect=${encodeURIComponent(`/supplies/product/${productId}`)}`);
+    if (!isAuthenticated) {
+      navigate(`/login?mode=customer&redirect=${encodeURIComponent(`/supplies/product/${productId}`)}`);
       return;
     }
     try {
-      await api.post("/api/supply-cart/items", {
-        productId: product.id,
-        quantity: Number(product.moq || 1),
-      });
-      setNotice("Added to your restaurant supply cart.");
+      if (addSupplyItem) {
+        await addSupplyItem(product, Number(product.moq || 1));
+        setNotice("Added to your Tiffzy cart.");
+      } else if (isRestaurantBuyer) {
+        await api.post("/api/supply-cart/items", {
+          productId: product.id,
+          quantity: Number(product.moq || 1),
+        });
+        setNotice("Added to your restaurant supply cart.");
+      } else {
+        await api.post("/api/customer/supply-cart/items", {
+          productId: product.id,
+          quantity: Number(product.moq || 1),
+        });
+        setNotice("Added to your supplies cart.");
+      }
     } catch (err) {
-      setError(err?.response?.data?.error || "Failed to add to supply cart");
+      setError(err?.response?.data?.message || err?.response?.data?.error || "Failed to add to cart");
     }
   };
 
@@ -52,7 +73,7 @@ export default function SupplyProductDetail() {
   if (error || !product) {
     return (
       <div className="min-h-screen bg-white p-8 max-w-2xl mx-auto space-y-4">
-        <Link to="/supplies" className="inline-flex items-center gap-1.5 text-xs font-bold text-[#fe5102]">
+        <Link to="/supplies" className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--supplies-primary-hover)]">
           <ArrowLeft size={14} /> Back to Supplies Marketplace
         </Link>
         <div role="alert" className="rounded-xl bg-red-50 border border-red-200 p-4 text-xs text-red-700">
@@ -65,9 +86,12 @@ export default function SupplyProductDetail() {
   return (
     <div className="min-h-screen bg-white py-6 px-4 sm:px-6 text-slate-900">
       <div className="max-w-4xl mx-auto space-y-5">
-        <Link to="/supplies" className="inline-flex items-center gap-1.5 text-xs font-bold text-[#fe5102] hover:underline">
-          <ArrowLeft size={14} /> Back to Supplies Marketplace
-        </Link>
+        <div className="flex items-center justify-between gap-3">
+          <Link to="/supplies" className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--supplies-primary-hover)] hover:underline">
+            <ArrowLeft size={14} /> Back to Supplies Marketplace
+          </Link>
+          <UnifiedCartButton />
+        </div>
 
         {notice && (
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs text-emerald-700 flex items-center justify-between">
@@ -87,7 +111,7 @@ export default function SupplyProductDetail() {
 
           <div className="space-y-4">
             <div>
-              <div className="text-xs font-semibold text-[#fe5102]">{product.category?.name || "Wholesale"}</div>
+              <div className="text-xs font-semibold text-[var(--supplies-primary-hover)]">{product.category?.name || "Wholesale"}</div>
               <h1 className="text-2xl font-extrabold mt-1">{product.name}</h1>
               <Link to={`/supplies/supplier/${product.supplierId}`} className="inline-flex items-center gap-1 text-xs text-slate-600 hover:underline mt-1">
                 <Store size={13} /> {product.supplierName} • {product.supplierCity}
@@ -116,10 +140,10 @@ export default function SupplyProductDetail() {
             <button
               type="button"
               onClick={handleOrder}
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#fe5102] text-white text-sm font-bold hover:bg-[#e14702]"
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[var(--supplies-primary)] text-white text-sm font-bold hover:bg-[var(--supplies-primary-hover)]"
             >
               <ShoppingCart size={16} />
-              {isRestaurantBuyer ? "Add to Restaurant Supply Order" : "Login as Restaurant Owner to Order"}
+              {isAuthenticated ? "Add to Cart" : "Add to Cart (Login)"}
             </button>
           </div>
         </div>

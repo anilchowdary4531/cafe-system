@@ -133,8 +133,12 @@ export const resolveEndpointScope = (config) => {
         path.startsWith("/printers") ||
         path.startsWith("/shifts") ||
         path.startsWith("/reports") ||
+        path.startsWith("/supply-cart") ||
+        path.startsWith("/api/supply-cart") ||
+        path.startsWith("/api/v1/supply-cart") ||
         path.startsWith("/supply-orders") ||
         path.startsWith("/api/supply-orders") ||
+        path.startsWith("/api/v1/supply-orders") ||
         path.startsWith("/api/supply/marketplace")
     ) {
         return "staff";

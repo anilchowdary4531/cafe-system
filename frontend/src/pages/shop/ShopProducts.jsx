@@ -7,6 +7,7 @@ import ShopContextSelector from "../../components/shop/ShopContextSelector";
 import ShopProductFormModal from "./ShopProductFormModal";
 import { BUSINESS_MODES } from "../../utils/partnerAccess";
 import { clearStaffSession, getActiveStaffSession } from "../../utils/staffSessionStorage";
+import { resetAllClientCarts } from "../../utils/cartReset";
 
 const SELECTED_SHOP_STORAGE_KEY = "tiffzy_selected_shop_id";
 
@@ -152,6 +153,7 @@ export default function ShopProducts() {
       return;
     }
     clearStaffSession();
+    resetAllClientCarts("staff");
     navigate("/login");
   };
 

@@ -36,7 +36,10 @@ import shopRoutes from "./shop.routes.js";
 import shopProductRoutes from "./shopProduct.routes.js";
 import shopInventoryRoutes from "./shopInventory.routes.js";
 import customerShopRoutes from "./customerShop.routes.js";
+import customerSupplyRoutes from "./customerSupply.routes.js";
+import unifiedCheckoutRoutes from "./unifiedCheckout.routes.js";
 import superAdminShopRoutes from "./superAdminShop.routes.js";
+import suppliesBannerRoutes from "./suppliesBanner.routes.js";
 
 // Single route entrypoint to keep server.js simple.
 export default async function routes(app, deps) {
@@ -77,5 +80,8 @@ export default async function routes(app, deps) {
   await shopProductRoutes(app, deps);
   await shopInventoryRoutes(app, deps);
   await customerShopRoutes(app, deps);
+  await customerSupplyRoutes(app, deps);
+  await unifiedCheckoutRoutes(app, deps);
   await superAdminShopRoutes(app, deps);
+  await suppliesBannerRoutes(app, deps);
 }

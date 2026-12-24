@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, MapPin, Package, Search, Store } from "lucide-react";
+import { ArrowLeft, MapPin, Package, Search, ShoppingCart, Store } from "lucide-react";
 import { api } from "../../utils/apiClient";
 import { API_BASE_URL } from "../../config";
+import { useUnifiedCart } from "../../context/UnifiedCartContext";
+import UnifiedCartButton from "../../components/cart/UnifiedCartButton";
 
 export default function CustomerShopCatalogue() {
   const { shopId } = useParams();
@@ -19,6 +21,8 @@ export default function CustomerShopCatalogue() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [cartNotice, setCartNotice] = useState("");
+  const { addRetailItem } = useUnifiedCart() || {};
 
   useEffect(() => {
     api
@@ -58,10 +62,19 @@ export default function CustomerShopCatalogue() {
   return (
     <div className="theme-page min-h-screen py-6 px-4 sm:px-6">
       <div className="max-w-6xl mx-auto space-y-5">
-        <Link to="/shops" className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-500 hover:underline">
-          <ArrowLeft size={14} />
-          Back to Nearby Shops
-        </Link>
+        <div className="flex items-center justify-between gap-3">
+          <Link to="/shops" className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-500 hover:underline">
+            <ArrowLeft size={14} />
+            Back to Nearby Shops
+          </Link>
+          <UnifiedCartButton />
+        </div>
+
+        {cartNotice && (
+          <div role="status" className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-4 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+            {cartNotice}
+          </div>
+        )}
 
         {shop && (
           <div className="theme-surface rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-2">
@@ -173,51 +186,70 @@ export default function CustomerShopCatalogue() {
               const primaryImg = product.images?.find((i) => i.isPrimary) || product.images?.[0];
               const imgUrl = primaryImg ? `${API_BASE_URL || ""}${primaryImg.url}` : null;
               return (
-                <Link
+                <div
                   key={product.id}
-                  to={`/shops/${shopId}/products/${product.id}`}
                   className="theme-surface rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden hover:border-orange-500 transition flex flex-col justify-between"
                 >
-                  <div className="h-40 bg-slate-100 dark:bg-slate-800 flex items-center justify-center overflow-hidden">
-                    {imgUrl ? (
-                      <img src={imgUrl} alt={product.productName} className="w-full h-full object-cover" />
-                    ) : (
-                      <Package size={28} className="theme-muted" />
-                    )}
-                  </div>
-                  <div className="p-4 space-y-2">
-                    <div>
-                      <div className="text-[11px] font-semibold theme-muted">
-                        {product.category?.name || "Retail"} {product.brand ? `• ${product.brand}` : ""}
-                      </div>
-                      <h2 className="font-bold text-sm line-clamp-2">{product.productName}</h2>
-                    </div>
-                    <div className="flex items-baseline gap-2">
-                      <span className="font-extrabold text-base">₹{product.sellingPrice}</span>
-                      <span className="text-[11px] theme-muted">/ {product.unit}</span>
-                      {product.mrp && (
-                        <span className="text-xs line-through theme-muted">₹{product.mrp}</span>
+                  <Link to={`/shops/${shopId}/products/${product.id}`} className="block">
+                    <div className="h-40 bg-slate-100 dark:bg-slate-800 flex items-center justify-center overflow-hidden">
+                      {imgUrl ? (
+                        <img src={imgUrl} alt={product.productName} className="w-full h-full object-cover" />
+                      ) : (
+                        <Package size={28} className="theme-muted" />
                       )}
                     </div>
-                    <div>
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                          product.isPurchasable
+                  </Link>
+                  <div className="p-4 space-y-2 flex-1 flex flex-col justify-between">
+                    <div className="space-y-2">
+                      <div>
+                        <div className="text-[11px] font-semibold theme-muted">
+                          {product.category?.name || "Retail"} {product.brand ? `• ${product.brand}` : ""}
+                        </div>
+                        <Link to={`/shops/${shopId}/products/${product.id}`} className="hover:underline">
+                          <h2 className="font-bold text-sm line-clamp-2">{product.productName}</h2>
+                        </Link>
+                      </div>
+                      <div className="flex items-baseline gap-2">
+                        <span className="font-extrabold text-base">₹{product.sellingPrice}</span>
+                        <span className="text-[11px] theme-muted">/ {product.unit}</span>
+                        {product.mrp && (
+                          <span className="text-xs line-through theme-muted">₹{product.mrp}</span>
+                        )}
+                      </div>
+                      <div>
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                            product.isPurchasable
+                              ? product.stockStatus === "LOW_STOCK"
+                                ? "bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                                : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                              : "bg-red-500/15 text-red-600 dark:text-red-300"
+                          }`}
+                        >
+                          {product.isPurchasable
                             ? product.stockStatus === "LOW_STOCK"
-                              ? "bg-amber-500/15 text-amber-600 dark:text-amber-300"
-                              : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
-                            : "bg-red-500/15 text-red-600 dark:text-red-300"
-                        }`}
-                      >
-                        {product.isPurchasable
-                          ? product.stockStatus === "LOW_STOCK"
-                            ? `Only ${product.availableQuantity} left`
-                            : "In Stock"
-                          : "Out of Stock"}
-                      </span>
+                              ? `Only ${product.availableQuantity} left`
+                              : "In Stock"
+                            : "Out of Stock"}
+                        </span>
+                      </div>
                     </div>
+
+                    <button
+                      type="button"
+                      disabled={!product.isPurchasable}
+                      onClick={() => {
+                        if (!product.isPurchasable || !addRetailItem) return;
+                        addRetailItem(product, shop, 1);
+                        setCartNotice(`Added ${product.productName} to your Tiffzy cart.`);
+                      }}
+                      className="w-full mt-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#fe5102] text-white text-xs font-bold hover:bg-[#e14702] disabled:opacity-40 disabled:cursor-not-allowed transition"
+                    >
+                      <ShoppingCart size={14} />
+                      {product.isPurchasable ? "Add to Cart" : "Out of Stock"}
+                    </button>
                   </div>
-                </Link>
+                </div>
               );
             })}
           </div>

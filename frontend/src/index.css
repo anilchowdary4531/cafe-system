@@ -46,6 +46,19 @@ input:-webkit-autofill:active {
         linear-gradient(135deg, #07090d 0%, #17130e 52%, #0a0d12 100%);
     --app-shadow: 0 24px 80px rgba(0, 0, 0, 0.36);
     --app-radius: 24px;
+
+    /* Tiffzy Supplies Classic Light Orange Theme Tokens */
+    --supplies-primary: #F28B50;
+    --supplies-primary-hover: #E77A40;
+    --supplies-peach: #FCE9DC;
+    --supplies-cream: #FFF9F4;
+    --supplies-muted-orange: #E9A477;
+    --supplies-text: #342B26;
+    --supplies-text-secondary: #786B63;
+    --supplies-beige: #F1EAE4;
+    --supplies-border: #EDE4DC;
+    --supplies-white: #FFFFFF;
+    --supplies-stock-success: #21845A;
 }
 
 html[data-app-theme="premium-dark-luxury"] {

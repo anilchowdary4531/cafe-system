@@ -571,8 +571,11 @@ model CustomerAccount {
 
   addresses CustomerAddress[]
   payments  Payment[]
-  wallet    Wallet?
-  reviews   MenuItemReview[]
+  wallet             Wallet?
+  reviews            MenuItemReview[]
+  supplyCart         CustomerSupplyCart?
+  supplyOrders       CustomerSupplyOrder[]
+  shopOrders         ShopOrder[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
@@ -1336,6 +1339,7 @@ model Supplier {
   supplierPayments  SupplierPayment[]
   negotiations      SupplierNegotiation[]
   ownedShops        MerchantShop[] @relation("ShopOwnerSupplier")
+  suppliesBanners   SuppliesBanner[]
 
   @@index([status, createdAt])
   @@index([phone])
@@ -1403,6 +1407,7 @@ model SupplyCategory {
   updatedAt DateTime        @default(now()) @updatedAt @map("updated_at")
 
   products  SupplyProduct[]
+  suppliesBanners SuppliesBanner[]
 
   @@map("supply_categories")
 }
@@ -1431,10 +1436,13 @@ model SupplyProduct {
   prices       SupplyPrice[]
   discounts    SupplyDiscount[]
   inventory    SupplyInventory?
-  cartItems    SupplyCartItem[]
-  orderItems   SupplyOrderItem[]
+  cartItems          SupplyCartItem[]
+  customerCartItems  CustomerSupplyCartItem[]
+  orderItems         SupplyOrderItem[]
+  customerOrderItems CustomerSupplyOrderItem[]
   reviews      SupplyReview[]
   negotiations SupplierNegotiation[]
+  suppliesBanners SuppliesBanner[]
 
   @@index([supplierId, status, isDeleted])
   @@index([categoryId, availability, status])
@@ -3493,6 +3501,7 @@ model MerchantShop {
   products              ShopProduct[]
   inventories           ShopInventory[]
   inventoryTransactions ShopInventoryTransaction[]
+  orders                ShopOrder[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
@@ -3609,6 +3618,7 @@ model ShopProduct {
   images       ShopProductImage[]
   inventory    ShopInventory?
   transactions ShopInventoryTransaction[]
+  orderItems   ShopOrderItem[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
@@ -3696,4 +3706,179 @@ model ShopInventoryTransaction {
   @@index([productId, createdAt])
   @@index([inventoryId, createdAt])
   @@map("shop_inventory_transactions")
+}
+
+
+model CustomerSupplyCart {
+  id                Int                      @id @default(autoincrement())
+  customerAccountId Int                      @unique @map("customer_account_id")
+  customerAccount   CustomerAccount          @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+
+  items             CustomerSupplyCartItem[]
+
+  createdAt         DateTime                 @default(now()) @map("created_at")
+  updatedAt         DateTime                 @default(now()) @updatedAt @map("updated_at")
+
+  @@map("customer_supply_carts")
+}
+
+model CustomerSupplyCartItem {
+  id         Int                @id @default(autoincrement())
+  cartId     Int                @map("cart_id")
+  cart       CustomerSupplyCart @relation(fields: [cartId], references: [id], onDelete: Cascade)
+
+  productId  Int                @map("product_id")
+  product    SupplyProduct      @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  quantity   Float
+  unitPrice  Float              @map("unit_price")
+  discount   Float              @default(0)
+  finalPrice Float              @map("final_price")
+
+  createdAt  DateTime           @default(now()) @map("created_at")
+  updatedAt  DateTime           @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([cartId, productId])
+  @@map("customer_supply_cart_items")
+}
+
+model CustomerSupplyOrder {
+  id                Int                       @id @default(autoincrement())
+  orderNo           String                    @unique @map("order_no")
+
+  customerAccountId Int                       @map("customer_account_id")
+  customerAccount   CustomerAccount           @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+
+  supplierId        Int                       @map("supplier_id")
+
+  subtotal          Float
+  discountAmount    Float                     @default(0) @map("discount_amount")
+  taxAmount         Float                     @default(0) @map("tax_amount")
+  deliveryFee       Float                     @default(0) @map("delivery_fee")
+  totalAmount       Float                     @map("total_amount")
+
+  status            String                    @default("PLACED") // PLACED | CONFIRMED | DISPATCHED | DELIVERED | CANCELLED
+  paymentStatus     String                    @default("PENDING") @map("payment_status") // PENDING | PAID | FAILED | REFUNDED
+  paymentMode       String                    @default("CASHFREE") @map("payment_mode") // CASHFREE | CASH_ON_DELIVERY
+  cashfreeOrderId   String?                   @map("cashfree_order_id")
+  clientRequestId   String?                   @unique @map("client_request_id")
+
+  deliveryAddress   String?                   @map("delivery_address")
+  notes             String?
+
+  items             CustomerSupplyOrderItem[]
+
+  createdAt         DateTime                  @default(now()) @map("created_at")
+  updatedAt         DateTime                  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([customerAccountId, createdAt])
+  @@index([supplierId, status, createdAt])
+  @@map("customer_supply_orders")
+}
+
+model CustomerSupplyOrderItem {
+  id          Int                 @id @default(autoincrement())
+  orderId     Int                 @map("order_id")
+  order       CustomerSupplyOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  productId   Int?                @map("product_id")
+  product     SupplyProduct?      @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  productName String              @map("product_name")
+  unit        String
+  quantity    Float
+  unitPrice   Float               @map("unit_price")
+  discount    Float               @default(0)
+  finalPrice  Float               @map("final_price")
+  totalPrice  Float               @map("total_price")
+
+  @@index([orderId])
+  @@map("customer_supply_order_items")
+}
+
+
+model ShopOrder {
+  id                Int             @id @default(autoincrement())
+  orderNo           String          @unique @map("order_no")
+
+  shopId            Int             @map("shop_id")
+  shop              MerchantShop    @relation(fields: [shopId], references: [id], onDelete: Restrict)
+
+  customerAccountId Int             @map("customer_account_id")
+  customerAccount   CustomerAccount @relation(fields: [customerAccountId], references: [id], onDelete: Restrict)
+
+  subtotal          Float
+  taxAmount         Float           @default(0) @map("tax_amount")
+  deliveryFee       Float           @default(0) @map("delivery_fee")
+  totalAmount       Float           @map("total_amount")
+
+  status            String          @default("PLACED") // PLACED | CONFIRMED | PACKED | DISPATCHED | DELIVERED | CANCELLED
+  paymentStatus     String          @default("PENDING") @map("payment_status") // PENDING | PAID | FAILED | REFUNDED
+  paymentMode       String          @default("CASH_ON_DELIVERY") @map("payment_mode") // CASHFREE | CASH_ON_DELIVERY
+  cashfreeOrderId   String?         @map("cashfree_order_id")
+  clientRequestId   String?         @unique @map("client_request_id")
+
+  deliveryAddress   String          @map("delivery_address")
+  notes             String?
+
+  items             ShopOrderItem[]
+
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @default(now()) @updatedAt @map("updated_at")
+
+  @@index([customerAccountId, createdAt])
+  @@index([shopId, status, createdAt])
+  @@map("shop_orders")
+}
+
+model ShopOrderItem {
+  id          Int          @id @default(autoincrement())
+  orderId     Int          @map("order_id")
+  order       ShopOrder    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  productId   Int?         @map("product_id")
+  product     ShopProduct? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  productName String       @map("product_name")
+  unit        String
+  quantity    Float
+  unitPrice   Float        @map("unit_price")
+  totalPrice  Float        @map("total_price")
+
+  @@index([orderId])
+  @@map("shop_order_items")
+}
+
+model SuppliesBanner {
+  id               Int             @id @default(autoincrement())
+  title            String
+  subtitle         String?
+  description      String?
+  desktopImageKey  String          @map("desktop_image_key")
+  mobileImageKey   String?         @map("mobile_image_key")
+  imageAltText     String?         @map("image_alt_text")
+  linkedProductId  Int?            @map("linked_product_id")
+  linkedProduct    SupplyProduct?  @relation(fields: [linkedProductId], references: [id], onDelete: SetNull)
+  linkedCategoryId Int?            @map("linked_category_id")
+  linkedCategory   SupplyCategory? @relation(fields: [linkedCategoryId], references: [id], onDelete: SetNull)
+  linkedSupplierId Int?            @map("linked_supplier_id")
+  linkedSupplier   Supplier?       @relation(fields: [linkedSupplierId], references: [id], onDelete: SetNull)
+  ctaLabel         String          @default("Shop Now") @map("cta_label")
+  ctaUrl           String?         @map("cta_url")
+  bannerType       String          @default("GENERAL") @map("banner_type")
+  displayOrder     Int             @default(0) @map("display_order")
+  isActive         Boolean         @default(true) @map("is_active")
+  startsAt         DateTime?       @map("starts_at")
+  endsAt           DateTime?       @map("ends_at")
+  createdByUserId  Int?            @map("created_by_user_id")
+  updatedByUserId  Int?            @map("updated_by_user_id")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @default(now()) @updatedAt @map("updated_at")
+
+  @@index([isActive, displayOrder, startsAt, endsAt])
+  @@index([bannerType])
+  @@index([linkedProductId])
+  @@index([linkedCategoryId])
+  @@index([linkedSupplierId])
+  @@map("supplies_banners")
 }

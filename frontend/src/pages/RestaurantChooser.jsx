@@ -30,7 +30,8 @@ import useCachedGet from "../hooks/useCachedGet";
 import { resolveImageUrl, getItemImageUrl } from "../utils/resolveImageUrl";
 import ItemImageCarousel from "../components/ItemImageCarousel";
 import BrandLogo from "../components/BrandLogo";
-import CartDrawer from "../components/CartDrawer";
+import { useUnifiedCart } from "../context/UnifiedCartContext";
+import UnifiedCartButton from "../components/cart/UnifiedCartButton";
 import VegModeToggle from "../components/VegModeToggle";
 import CustomerNotificationBell from "../components/CustomerNotificationBell";
 import Footer from "../components/Footer";
@@ -94,8 +95,9 @@ const getCurrentPosition = () =>
 
 export default function RestaurantChooser() {
     const navigate = useNavigate();
-    const { customer } = useAuth();
-    const { addToCart, removeFromCart, cart, total } = useCart();
+    const { customer, user } = useAuth();
+    const { addToCart, removeFromCart, cart } = useCart();
+    const { totalItemCount = 0, combinedSubtotal = 0, openDrawer } = useUnifiedCart() || {};
     const { restaurantContext, setRestaurantContext } = useRestaurantContext();
     const [search, setSearch] = useState("");
     const deferredSearch = useDeferredValue(normalizeSearch(search));
@@ -104,15 +106,19 @@ export default function RestaurantChooser() {
     const [backendState, setBackendState] = useState("checking");
     const [selectedItem, setSelectedItem] = useState(null);
     const [popupAnchor, setPopupAnchor] = useState(null);
-    const [cartOpen, setCartOpen] = useState(false);
     const [selectedCategory, setSelectedCategory] = useState("");
     const [isAddressModalOpen, setIsAddressModalOpen] = useState(false);
     const [activeAddress, setActiveAddress] = useState(() => getStoredActiveAddress());
     const [showAgeModal, setShowAgeModal] = useState(false);
     const [pendingTobaccoItem, setPendingTobaccoItem] = useState(null);
     const vegModeEnabled = Boolean(restaurantContext?.vegOnly);
-    const profilePath = customer ? "/profile/overview?scope=customer" : "/login?mode=customer";
-    const profileLabel = customer ? "Profile" : "Login";
+    const hasAuthenticatedSession = Boolean(customer || user);
+    const profilePath = customer
+        ? "/profile/overview?scope=customer"
+        : user
+        ? "/owner"
+        : "/login?mode=customer";
+    const profileLabel = hasAuthenticatedSession ? (user && !customer ? "Owner Panel" : "Profile") : "Login";
 
     const [favorites, setFavorites] = useState(() => getCustomerFavorites());
 
@@ -398,6 +404,9 @@ export default function RestaurantChooser() {
                             {/* Notification Bell */}
                             <CustomerNotificationBell className="shrink-0" />
 
+                            {/* Unified Tiffzy Cart */}
+                            <UnifiedCartButton className="chooser-chip shrink-0" />
+
                             {/* Profile Button */}
                             <Link
                                 to={profilePath}
@@ -561,24 +570,22 @@ export default function RestaurantChooser() {
                 />
             ) : null}
 
-            {cartItemCount > 0 ? (
+            {totalItemCount > 0 ? (
                 <button
                     type="button"
-                    onClick={() => setCartOpen(true)}
+                    onClick={() => openDrawer && openDrawer()}
                     className="fixed bottom-4 left-3 right-3 z-40 mx-auto flex max-w-[520px] items-center justify-between gap-3 rounded-[18px] border border-[var(--app-border)] bg-[color:var(--app-surface)] px-4 py-3 shadow-[0_20px_50px_rgba(0,0,0,0.28)] sm:left-auto sm:right-4 sm:w-[280px] sm:max-w-none"
                 >
                     <div className="min-w-0 text-left">
-                        <p className="truncate text-sm font-semibold">{cartItemCount} in cart</p>
+                        <p className="truncate text-sm font-semibold">{totalItemCount} in cart</p>
                         <p className="theme-muted truncate text-xs">Tap to review items</p>
                     </div>
                     <div className="text-right">
                         <p className="text-xs font-semibold uppercase tracking-[0.22em] theme-muted">Total</p>
-                        <p className="text-base font-bold text-[color:var(--app-accent)]">₹{Math.round(Number(total || 0))}</p>
+                        <p className="text-base font-bold text-[color:var(--app-accent)]">₹{Math.round(Number(combinedSubtotal || 0))}</p>
                     </div>
                 </button>
             ) : null}
-
-            <CartDrawer open={cartOpen} setOpen={setCartOpen} />
 
             <CustomerAddressModal
                 isOpen={isAddressModalOpen}

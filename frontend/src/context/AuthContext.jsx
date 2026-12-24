@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { API } from "../config";
 import { clearAllCache } from "../utils/localCache";
+import { resetAllClientCarts } from "../utils/cartReset";
 import { getCustomerSettings } from "../utils/customerSettings";
 import {
     clearStaffSession,
@@ -245,6 +246,7 @@ export function AuthProvider({ children }) {
         setStaffToken(null);
         setStaffSessionScope(null);
         clearAllCache();
+        resetAllClientCarts("staff");
         navigate("/login?mode=staff", { replace: true });
     };
 
@@ -254,6 +256,7 @@ export function AuthProvider({ children }) {
         setCustomer(null);
         setCustomerToken(null);
         clearAllCache();
+        resetAllClientCarts("customer");
         navigate("/", { replace: true });
     };
 

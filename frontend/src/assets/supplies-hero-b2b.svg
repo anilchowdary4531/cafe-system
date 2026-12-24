@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="900" y2="600" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF5EE"/>
+      <stop offset="100%" stop-color="#FFE7D6"/>
+    </linearGradient>
+    <linearGradient id="shelf" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+  </defs>
+  <rect width="900" height="600" rx="28" fill="url(#bg)"/>
+  <circle cx="740" cy="120" r="110" fill="#FE5102" fill-opacity="0.09"/>
+  <circle cx="150" cy="490" r="130" fill="#FE5102" fill-opacity="0.07"/>
+
+  <!-- Warehouse / Pantry Shelving -->
+  <rect x="85" y="130" width="380" height="14" rx="7" fill="url(#shelf)"/>
+  <rect x="85" y="290" width="380" height="14" rx="7" fill="url(#shelf)"/>
+  <rect x="85" y="450" width="380" height="14" rx="7" fill="url(#shelf)"/>
+  <rect x="100" y="95" width="10" height="405" rx="5" fill="#475569"/>
+  <rect x="440" y="95" width="10" height="405" rx="5" fill="#475569"/>
+
+  <!-- Bulk Supply Crates & Sacks -->
+  <rect x="125" y="70" width="90" height="60" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="3"/>
+  <rect x="137" y="84" width="66" height="12" rx="6" fill="#FE5102" fill-opacity="0.2"/>
+  <rect x="230" y="60" width="95" height="70" rx="10" fill="#FE5102"/>
+  <rect x="246" y="76" width="63" height="10" rx="5" fill="#FFFFFF" fill-opacity="0.85"/>
+  <rect x="340" y="75" width="85" height="55" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="3"/>
+
+  <rect x="125" y="218" width="110" height="72" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="3"/>
+  <circle cx="155" cy="254" r="14" fill="#10B981" fill-opacity="0.2"/>
+  <circle cx="155" cy="254" r="6" fill="#10B981"/>
+  <rect x="252" y="210" width="170" height="80" rx="12" fill="#1E293B"/>
+  <rect x="272" y="232" width="100" height="12" rx="6" fill="#FE5102"/>
+  <rect x="272" y="254" width="75" height="8" rx="4" fill="#94A3B8"/>
+
+  <rect x="125" y="376" width="140" height="74" rx="12" fill="#FE5102" fill-opacity="0.14" stroke="#FE5102" stroke-width="2.5"/>
+  <rect x="280" y="382" width="140" height="68" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="3"/>
+
+  <!-- Procurement Tablet & Dashboard Card -->
+  <rect x="510" y="135" width="305" height="365" rx="24" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="4"/>
+  <rect x="536" y="165" width="130" height="16" rx="8" fill="#0F172A"/>
+  <rect x="536" y="193" width="210" height="10" rx="5" fill="#94A3B8"/>
+
+  <rect x="536" y="226" width="253" height="68" rx="14" fill="#FFF7ED" stroke="#FED7AA" stroke-width="2"/>
+  <circle cx="566" cy="260" r="16" fill="#FE5102"/>
+  <rect x="596" y="246" width="110" height="11" rx="5.5" fill="#0F172A"/>
+  <rect x="596" y="266" width="75" height="8" rx="4" fill="#EA580C"/>
+
+  <rect x="536" y="310" width="253" height="68" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="2"/>
+  <circle cx="566" cy="344" r="16" fill="#10B981"/>
+  <rect x="596" y="330" width="125" height="11" rx="5.5" fill="#0F172A"/>
+  <rect x="596" y="350" width="90" height="8" rx="4" fill="#64748B"/>
+
+  <rect x="536" y="405" width="253" height="52" rx="14" fill="#FE5102"/>
+  <rect x="605" y="425" width="115" height="12" rx="6" fill="#FFFFFF"/>
+</svg>

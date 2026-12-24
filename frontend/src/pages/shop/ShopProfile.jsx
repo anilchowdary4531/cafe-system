@@ -5,6 +5,7 @@ import { api } from "../../utils/apiClient";
 import PartnerPortalLayout from "../../components/partner/PartnerPortalLayout";
 import { BUSINESS_MODES } from "../../utils/partnerAccess";
 import { clearStaffSession, getActiveStaffSession } from "../../utils/staffSessionStorage";
+import { resetAllClientCarts } from "../../utils/cartReset";
 
 export default function ShopProfile() {
   const navigate = useNavigate();
@@ -44,6 +45,7 @@ export default function ShopProfile() {
       return;
     }
     clearStaffSession();
+    resetAllClientCarts("staff");
     navigate("/login");
   };
 

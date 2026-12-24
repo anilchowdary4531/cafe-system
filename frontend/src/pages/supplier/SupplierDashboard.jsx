@@ -890,6 +890,7 @@ export default function SupplierDashboard() {
             localStorage.removeItem("supplierToken");
             localStorage.removeItem("supplier");
             localStorage.removeItem("supplier_refresh_token");
+            window.dispatchEvent(new CustomEvent("tiffzy:cart:reset", { detail: { scope: "supplier" } }));
             navigate("/supplier/login", { replace: true });
         }
     };

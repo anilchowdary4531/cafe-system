@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { showToast } from "../utils/toast";
 import {
@@ -6,25 +6,46 @@ import {
     resolveOrderFlowScope,
     setStoredOrderFlowScope,
 } from "../utils/orderFlow";
+import {
+    CART_ACCOUNT_CHANGE_EVENT,
+    CART_RESET_EVENT,
+    clearStaleGuestCartStorage,
+    getActiveCartAccountKey,
+} from "../utils/cartReset";
 
 const CartContext = createContext();
 
 const STORAGE_PREFIX = "cafe_system:cart";
 
-const getStorageKey = (scope) => `${STORAGE_PREFIX}:${scope}`;
+const getStorageKey = (scope, accountKey = getActiveCartAccountKey()) => {
+    if (scope === ORDER_FLOW_SCOPES.ONLINE) {
+        return `${STORAGE_PREFIX}:online:${accountKey || "guest"}`;
+    }
+    return `${STORAGE_PREFIX}:${scope}`;
+};
 
-const readStoredCart = (scope) => {
+const readStoredCartByKey = (key) => {
     try {
-        const parsed = JSON.parse(localStorage.getItem(getStorageKey(scope)));
+        const parsed = JSON.parse(localStorage.getItem(key));
         return Array.isArray(parsed) ? parsed : [];
     } catch {
         return [];
     }
 };
 
-const writeStoredCart = (scope, cart) => {
+const readStoredCart = (scope, accountKey = getActiveCartAccountKey()) => {
+    if (scope === ORDER_FLOW_SCOPES.ONLINE) {
+        if (!accountKey || accountKey === "guest") {
+            return [];
+        }
+        return readStoredCartByKey(getStorageKey(scope, accountKey));
+    }
+    return readStoredCartByKey(getStorageKey(scope, accountKey));
+};
+
+const writeStoredCart = (scope, cart, accountKey = getActiveCartAccountKey()) => {
     try {
-        localStorage.setItem(getStorageKey(scope), JSON.stringify(cart));
+        localStorage.setItem(getStorageKey(scope, accountKey), JSON.stringify(cart));
     } catch {
         // ignore storage access failures
     }
@@ -32,16 +53,66 @@ const writeStoredCart = (scope, cart) => {
 
 export function CartProvider({ children }) {
     const location = useLocation();
-    const [cartsByScope, setCartsByScope] = useState(() => ({
-        [ORDER_FLOW_SCOPES.ONLINE]: readStoredCart(ORDER_FLOW_SCOPES.ONLINE),
-        [ORDER_FLOW_SCOPES.TABLE]: readStoredCart(ORDER_FLOW_SCOPES.TABLE),
-    }));
+    const accountKeyRef = useRef(getActiveCartAccountKey());
+    const [cartsByScope, setCartsByScope] = useState(() => {
+        const initialAccount = accountKeyRef.current;
+        if (initialAccount === "guest") {
+            clearStaleGuestCartStorage();
+        }
+        return {
+            [ORDER_FLOW_SCOPES.ONLINE]: readStoredCart(ORDER_FLOW_SCOPES.ONLINE, initialAccount),
+            [ORDER_FLOW_SCOPES.TABLE]: readStoredCart(ORDER_FLOW_SCOPES.TABLE, initialAccount),
+        };
+    });
     const [activeScope, setActiveScope] = useState(() => resolveOrderFlowScope(window.location.pathname));
 
     useEffect(() => {
         const nextScope = resolveOrderFlowScope(location.pathname);
         setActiveScope(nextScope);
     }, [location.pathname]);
+
+    useEffect(() => {
+        const handleCartReset = () => {
+            accountKeyRef.current = "guest";
+            clearStaleGuestCartStorage();
+            setCartsByScope({
+                [ORDER_FLOW_SCOPES.ONLINE]: [],
+                [ORDER_FLOW_SCOPES.TABLE]: [],
+            });
+        };
+
+        const handleAccountChange = (event) => {
+            const nextKey = event?.detail?.accountKey || getActiveCartAccountKey();
+            accountKeyRef.current = nextKey;
+            if (nextKey === "guest") {
+                clearStaleGuestCartStorage();
+            }
+            setCartsByScope((prev) => ({
+                ...prev,
+                [ORDER_FLOW_SCOPES.ONLINE]: readStoredCart(ORDER_FLOW_SCOPES.ONLINE, nextKey),
+            }));
+        };
+
+        const handleStorage = (event) => {
+            if (!event || ["customerToken", "customer", "staffToken", "auth_token"].includes(event.key)) {
+                const nextKey = getActiveCartAccountKey();
+                if (nextKey !== accountKeyRef.current) {
+                    handleAccountChange({ detail: { accountKey: nextKey } });
+                }
+            }
+        };
+
+        window.addEventListener(CART_RESET_EVENT, handleCartReset);
+        window.addEventListener("auth:logout", handleCartReset);
+        window.addEventListener(CART_ACCOUNT_CHANGE_EVENT, handleAccountChange);
+        window.addEventListener("storage", handleStorage);
+        return () => {
+            window.removeEventListener(CART_RESET_EVENT, handleCartReset);
+            window.removeEventListener("auth:logout", handleCartReset);
+            window.removeEventListener(CART_ACCOUNT_CHANGE_EVENT, handleAccountChange);
+            window.removeEventListener("storage", handleStorage);
+        };
+    }, []);
 
     const scope = activeScope === ORDER_FLOW_SCOPES.TABLE ? ORDER_FLOW_SCOPES.TABLE : ORDER_FLOW_SCOPES.ONLINE;
     const cart = cartsByScope[scope] || [];
@@ -56,7 +127,7 @@ export function CartProvider({ children }) {
 
             if (normalized === currentCart) return prev;
 
-            writeStoredCart(active, normalized);
+            writeStoredCart(active, normalized, accountKeyRef.current);
             setStoredOrderFlowScope(active);
 
             return {

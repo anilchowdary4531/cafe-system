@@ -30,7 +30,7 @@ export default function SupplySupplierDetail() {
   if (error || !supplier) {
     return (
       <div className="min-h-screen bg-white p-8 max-w-2xl mx-auto space-y-4">
-        <Link to="/supplies" className="inline-flex items-center gap-1.5 text-xs font-bold text-[#fe5102]">
+        <Link to="/supplies" className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--supplies-primary-hover)]">
           <ArrowLeft size={14} /> Back to Supplies Marketplace
         </Link>
         <div role="alert" className="rounded-xl bg-red-50 border border-red-200 p-4 text-xs text-red-700">
@@ -43,14 +43,14 @@ export default function SupplySupplierDetail() {
   return (
     <div className="min-h-screen bg-white py-6 px-4 sm:px-6 text-slate-900">
       <div className="max-w-6xl mx-auto space-y-6">
-        <Link to="/supplies" className="inline-flex items-center gap-1.5 text-xs font-bold text-[#fe5102] hover:underline">
+        <Link to="/supplies" className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--supplies-primary-hover)] hover:underline">
           <ArrowLeft size={14} /> Back to Supplies Marketplace
         </Link>
 
         <div className="rounded-2xl border border-slate-200 p-6 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <Store size={22} className="text-[#fe5102]" />
+              <Store size={22} className="text-[var(--supplies-primary)]" />
               <h1 className="text-2xl font-extrabold">{supplier.businessName}</h1>
               {supplier.isVerified && <ShieldCheck size={18} className="text-emerald-600" />}
             </div>
@@ -70,7 +70,7 @@ export default function SupplySupplierDetail() {
             <Link
               key={product.id}
               to={`/supplies/product/${product.id}`}
-              className="rounded-2xl border border-slate-200 p-4 hover:border-[#fe5102] transition space-y-2"
+              className="rounded-2xl border border-[var(--supplies-border)] p-4 hover:border-[var(--supplies-primary)] transition space-y-2"
             >
               <div className="h-32 rounded-xl bg-slate-100 flex items-center justify-center overflow-hidden">
                 {product.primaryImage ? (

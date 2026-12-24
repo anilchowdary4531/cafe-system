@@ -1,5 +1,5 @@
 import prisma from "../prisma.js";
-import { calculateFinalPrice, getSupplierProductById, checkAndDispatchLowStockNotification } from "./supplierProductService.js";
+import { calculateFinalPrice, getSupplierProductById, checkAndDispatchLowStockNotification, validateSupplyOrderQuantity } from "./supplierProductService.js";
 import { ensureSupplyMarketplaceSeeded } from "./seedSupplyMarketplaceService.js";
 import { createAndDispatchNotification } from "./notificationService.js";
 
@@ -56,6 +56,8 @@ export async function browseMarketplaceProducts(query = {}) {
         const discount = product.discounts[0] || null;
         const pricing = calculateFinalPrice(price.basePrice, price.taxPercent, discount?.type, discount?.value);
 
+        const priceWithTax = Number((pricing.basePrice * (1 + pricing.taxPercent / 100)).toFixed(2));
+
         return {
             id: product.id,
             supplierId: product.supplierId,
@@ -66,12 +68,19 @@ export async function browseMarketplaceProducts(query = {}) {
             slug: product.slug,
             unit: product.unit,
             moq: product.moq,
+            quantityIncrement: 1,
             category: product.category?.name || "General",
             primaryImage: product.images.find((img) => img.isPrimary)?.imageUrl || product.images[0]?.imageUrl || "",
             basePrice: pricing.basePrice,
+            taxPercent: pricing.taxPercent,
+            priceWithTax,
+            discountType: discount?.type || null,
+            discountValue: discount?.value || 0,
+            discountAmount: Number(pricing.discountAmount.toFixed(2)),
             discountPercent: discount?.type === "PERCENTAGE" ? discount.value : 0,
             finalPrice: pricing.finalPrice,
             availableStock: product.inventory?.availableStock || 0,
+            bulkTiers: [],
         };
     });
 
@@ -178,12 +187,7 @@ export async function updateSupplyCartItem(restaurantId, productIdOrItemId, quan
         });
     } else {
         const product = await getSupplierProductById(pId);
-        if (qty < product.moq) {
-            throw { statusCode: 400, message: `Minimum order quantity (MOQ) for ${product.name} is ${product.moq} ${product.unit}` };
-        }
-        if (qty > product.availableStock) {
-            throw { statusCode: 400, message: `Requested quantity exceeds available stock (${product.availableStock} ${product.unit})` };
-        }
+        validateSupplyOrderQuantity(product, qty);
 
         await prisma.supplyCartItem.upsert({
             where: { cartId_productId: { cartId: cart.id, productId: pId } },

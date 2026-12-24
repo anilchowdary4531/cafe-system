@@ -105,6 +105,7 @@ import OwnerSupplyChainIntelligence from "./pages/admin/OwnerSupplyChainIntellig
 import OwnerSupplyChainRecipes from "./pages/admin/OwnerSupplyChainRecipes";
 import OwnerSupplyChainMarketplace from "./pages/admin/OwnerSupplyChainMarketplace";
 import SuperAdminSupplyChain from "./pages/super-admin/SuperAdminSupplyChain";
+import SuppliesBannerManagement from "./pages/super-admin/SuppliesBannerManagement";
 import SuperAdminShopApplications from "./pages/super-admin/SuperAdminShopApplications";
 import ShopRegistration from "./pages/shop/ShopRegistration";
 import ShopPendingApproval from "./pages/shop/ShopPendingApproval";
@@ -142,6 +143,9 @@ import CustomerShopProductDetail from "./pages/customer/CustomerShopProductDetai
 import SuppliesMarketplace from "./pages/supplies/SuppliesMarketplace.jsx";
 import SupplyProductDetail from "./pages/supplies/SupplyProductDetail.jsx";
 import SupplySupplierDetail from "./pages/supplies/SupplySupplierDetail.jsx";
+import { UnifiedCartProvider } from "./context/UnifiedCartContext.jsx";
+import UnifiedCartDrawer from "./components/cart/UnifiedCartDrawer.jsx";
+import UnifiedCheckout from "./pages/UnifiedCheckout.jsx";
 
 export default function App() {
     const location = useLocation();
@@ -151,6 +155,7 @@ export default function App() {
             <StaffSocketProvider>
                 <TableStateProvider>
                     <CustomerNotificationProvider>
+                        <UnifiedCartProvider>
                         <div className="theme-adaptive min-h-screen">
                         {IS_MISCONFIGURED_PREVIEW && (
                             <div
@@ -713,6 +718,7 @@ export default function App() {
                     <Route path="/supplies/category/:categoryId" element={<SuppliesMarketplace />} />
                     <Route path="/supplies/product/:productId" element={<SupplyProductDetail />} />
                     <Route path="/supplies/supplier/:supplierId" element={<SupplySupplierDetail />} />
+                    <Route path="/checkout" element={<UnifiedCheckout />} />
                     <Route path="/r/:slug/tobacco" element={<TobaccoPage />} />
                     <Route path="/r/:slug/menu" element={<RestaurantPublicMenu key={`${location.pathname}${location.search}`} />} />
                     <Route path="/m/:slug/tobacco" element={<TobaccoPage />} />
@@ -933,6 +939,14 @@ export default function App() {
                         }
                     />
                     <Route
+                        path="/super-admin/supplies-banners"
+                        element={
+                            <ProtectedRoute role="SUPER_ADMIN">
+                                <SuppliesBannerManagement />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
                         path="/super-admin/shops"
                         element={
                             <ProtectedRoute role="SUPER_ADMIN">
@@ -1023,7 +1037,9 @@ export default function App() {
                     />
 
                     </Routes>
+                    <UnifiedCartDrawer />
                 </div>
+                        </UnifiedCartProvider>
                 </CustomerNotificationProvider>
                 </TableStateProvider>
             </StaffSocketProvider>

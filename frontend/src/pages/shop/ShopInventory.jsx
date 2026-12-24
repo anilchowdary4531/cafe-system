@@ -10,6 +10,7 @@ import ShopStockAdjustmentModal from "./ShopStockAdjustmentModal";
 import ShopInventoryHistory from "./ShopInventoryHistory";
 import { BUSINESS_MODES } from "../../utils/partnerAccess";
 import { clearStaffSession, getActiveStaffSession } from "../../utils/staffSessionStorage";
+import { resetAllClientCarts } from "../../utils/cartReset";
 
 const SELECTED_SHOP_STORAGE_KEY = "tiffzy_selected_shop_id";
 
@@ -176,6 +177,7 @@ export default function ShopInventory() {
       return;
     }
     clearStaffSession();
+    resetAllClientCarts("staff");
     navigate("/login");
   };
 

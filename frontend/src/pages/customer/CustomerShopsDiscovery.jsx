@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Store, MapPin, Search, Navigation, ArrowRight } from "lucide-react";
 import { api } from "../../utils/apiClient";
 import MapLocationPicker from "../../components/MapLocationPicker";
+import UnifiedCartButton from "../../components/cart/UnifiedCartButton";
 
 export default function CustomerShopsDiscovery() {
   const [categories, setCategories] = useState([]);
@@ -113,6 +114,7 @@ export default function CustomerShopsDiscovery() {
                 <option value={25}>Within 25 km</option>
               </select>
             )}
+            <UnifiedCartButton />
           </div>
         </div>
 

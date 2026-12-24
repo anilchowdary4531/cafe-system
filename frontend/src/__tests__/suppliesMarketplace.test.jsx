@@ -4,20 +4,31 @@ import { MemoryRouter, Routes, Route } from "react-router-dom";
 import SuppliesMarketplace from "../pages/supplies/SuppliesMarketplace";
 import SupplyProductDetail from "../pages/supplies/SupplyProductDetail";
 import SupplySupplierDetail from "../pages/supplies/SupplySupplierDetail";
+import UnifiedCheckout from "../pages/UnifiedCheckout";
+import { CartProvider } from "../context/CartContext";
+import { UnifiedCartProvider } from "../context/UnifiedCartContext";
+import UnifiedCartDrawer from "../components/cart/UnifiedCartDrawer";
 import { api } from "../utils/apiClient";
 import { writeStaffSession } from "../utils/staffSessionStorage";
 
-describe("B2B Supplies Marketplace — Discovery, Filters & Protected Purchasing", () => {
+describe("B2B Supplies Marketplace — Amazon Business Inspired Redesign", () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
     vi.restoreAllMocks();
   });
 
-  it("renders Tiffzy Supplies Marketplace for logged-out visitors and redirects protected Order click to /login", async () => {
-    vi.spyOn(api, "get").mockImplementation((url) => {
+  it("renders B2B hero, value propositions, categories, product cards, and supplier cards without Restaurant Owner Login button", async () => {
+    const getSpy = vi.spyOn(api, "get").mockImplementation((url) => {
       if (url === "/api/supplies/categories") {
-        return Promise.resolve({ data: { categories: [{ id: 1, name: "Rice & Grains" }] } });
+        return Promise.resolve({
+          data: {
+            categories: [
+              { id: 1, name: "Rice & Grains", imageUrl: "" },
+              { id: 2, name: "Oils & Spices", imageUrl: "https://example.com/oil.jpg" },
+            ],
+          },
+        });
       }
       if (url === "/api/supplies/products") {
         return Promise.resolve({
@@ -48,7 +59,6 @@ describe("B2B Supplies Marketplace — Discovery, Filters & Protected Purchasing
               {
                 id: 9,
                 businessName: "Apex Agro Wholesale",
-                businessType: "Wholesale",
                 city: "Hyderabad",
                 rating: 4.9,
                 isVerified: true,
@@ -70,12 +80,36 @@ describe("B2B Supplies Marketplace — Discovery, Filters & Protected Purchasing
       </MemoryRouter>
     );
 
-    await waitFor(() => expect(screen.getByText("Tiffzy Supplies Marketplace")).toBeInTheDocument());
-    expect(screen.getByText("Everything your restaurant needs, from trusted suppliers.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText("Smarter sourcing for your restaurant business.")).toBeInTheDocument()
+    );
+    expect(screen.queryByText(/Restaurant Owner Login/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Explore Supplies/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Become a Supplier/i })).toHaveAttribute("href", "/supplier/register");
+
+    // Value Propositions
+    expect(screen.getByText("Everything in one place")).toBeInTheDocument();
+    expect(screen.getByText("Better wholesale pricing")).toBeInTheDocument();
+    expect(screen.getByText("Trusted suppliers")).toBeInTheDocument();
+    expect(screen.getByText("Simpler restaurant purchasing")).toBeInTheDocument();
+
+    // Categories, Product Card, and Supplier Card
+    expect(screen.getByText("Oils & Spices")).toBeInTheDocument();
     expect(screen.getByText("Sona Masoori Rice 25kg")).toBeInTheDocument();
     expect(screen.getByText("10% OFF")).toBeInTheDocument();
+    expect(screen.getByText("12 wholesale products • ★ 4.9")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Order \(Login\)/i }));
+    // Category click triggers filtered fetch
+    fireEvent.click(screen.getByRole("button", { name: /Oils & Spices/i }));
+    await waitFor(() =>
+      expect(getSpy).toHaveBeenCalledWith(
+        "/api/supplies/products",
+        expect.objectContaining({ params: expect.objectContaining({ categoryId: "2" }) })
+      )
+    );
+
+    // Add to Cart (Login) redirects logged-out visitors
+    fireEvent.click(screen.getByRole("button", { name: /Add to Cart \(Login\)/i }));
     await waitFor(() => expect(screen.getByText("Login Redirect Screen")).toBeInTheDocument());
   });
 
@@ -125,15 +159,23 @@ describe("B2B Supplies Marketplace — Discovery, Filters & Protected Purchasing
     );
 
     await waitFor(() => expect(screen.getByText("Cooking Oil 15L")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: /Add to Order/i }));
+    expect(screen.getByRole("link", { name: /Supply Cart/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Add to Cart$/i }));
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Increase quantity/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Increase quantity/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Add to Cart \(TIN\)/i }));
 
     await waitFor(() =>
       expect(postSpy).toHaveBeenCalledWith("/api/supply-cart/items", { productId: 201, quantity: 3 })
     );
   });
 
-  it("renders SupplyProductDetail and SupplySupplierDetail views", async () => {
+  it("renders empty marketplace state and detail views cleanly", async () => {
     vi.spyOn(api, "get").mockImplementation((url) => {
+      if (url === "/api/supplies/categories") return Promise.resolve({ data: { categories: [] } });
+      if (url === "/api/supplies/products") return Promise.resolve({ data: { products: [] } });
+      if (url === "/api/supplies/suppliers") return Promise.resolve({ data: { suppliers: [] } });
       if (url === "/api/supplies/products/201") {
         return Promise.resolve({
           data: {
@@ -164,6 +206,14 @@ describe("B2B Supplies Marketplace — Discovery, Filters & Protected Purchasing
     });
 
     const { unmount } = render(
+      <MemoryRouter initialEntries={["/supplies"]}>
+        <SuppliesMarketplace />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.getByText("No wholesale products match your filters")).toBeInTheDocument());
+    unmount();
+
+    const { unmount: u2 } = render(
       <MemoryRouter initialEntries={["/supplies/product/201"]}>
         <Routes>
           <Route path="/supplies/product/:productId" element={<SupplyProductDetail />} />
@@ -171,7 +221,7 @@ describe("B2B Supplies Marketplace — Discovery, Filters & Protected Purchasing
       </MemoryRouter>
     );
     await waitFor(() => expect(screen.getByText("Refined sunflower oil")).toBeInTheDocument());
-    unmount();
+    u2();
 
     render(
       <MemoryRouter initialEntries={["/supplies/supplier/9"]}>
@@ -181,5 +231,113 @@ describe("B2B Supplies Marketplace — Discovery, Filters & Protected Purchasing
       </MemoryRouter>
     );
     await waitFor(() => expect(screen.getByText("Verified Wholesale Partner")).toBeInTheDocument());
+  });
+
+  it("allows logged-in ordinary customer to add to customer supplies cart and checkout", async () => {
+    localStorage.setItem("customerToken", "cust-jwt");
+    localStorage.setItem("customer", JSON.stringify({ name: "Priya", phone: "9876543210" }));
+
+    vi.spyOn(api, "get").mockImplementation((url) => {
+      if (url === "/api/supplies/buyer-capabilities") {
+        return Promise.resolve({
+          data: { authenticated: true, actorType: "CUSTOMER", role: "CUSTOMER", canPurchaseSupplies: true, canPurchaseWholesale: false },
+        });
+      }
+      if (url === "/api/customer/supply-cart") {
+        return Promise.resolve({ data: { items: [], subtotal: 0, itemCount: 0 } });
+      }
+      if (url === "/api/supplies/categories") return Promise.resolve({ data: { categories: [] } });
+      if (url === "/api/supplies/products") {
+        return Promise.resolve({
+          data: {
+            products: [
+              {
+                id: 201,
+                supplierId: 9,
+                supplierName: "Apex Agro",
+                supplierCity: "Hyderabad",
+                name: "Basmati Rice 10kg",
+                unit: "BAG",
+                moq: 1,
+                category: "Rice",
+                finalPrice: 900,
+                discountPercent: 0,
+                availableStock: 10,
+                primaryImage: "",
+              },
+            ],
+          },
+        });
+      }
+      if (url === "/api/supplies/suppliers") return Promise.resolve({ data: { suppliers: [] } });
+      return Promise.resolve({ data: {} });
+    });
+
+    const postSpy = vi.spyOn(api, "post").mockImplementation((url) => {
+      if (url === "/api/customer/supply-cart/items") {
+        return Promise.resolve({
+          data: {
+            items: [{ id: 1, productId: 201, productName: "Basmati Rice 10kg", unit: "BAG", moq: 1, quantity: 1, finalPrice: 900, itemTotal: 900 }],
+            subtotal: 900,
+            itemCount: 1,
+          },
+        });
+      }
+      if (url === "/api/customer/unified-checkout") {
+        return Promise.resolve({
+          data: {
+            deduplicated: false,
+            shopOrders: [],
+            supplyOrders: [{ id: 11, orderNo: "CSUP-11", supplierName: "Apex Agro", totalAmount: 900 }],
+          },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/supplies"]}>
+        <CartProvider>
+          <UnifiedCartProvider>
+            <Routes>
+              <Route path="/supplies" element={<SuppliesMarketplace />} />
+              <Route path="/checkout" element={<UnifiedCheckout />} />
+            </Routes>
+            <UnifiedCartDrawer />
+          </UnifiedCartProvider>
+        </CartProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText("Basmati Rice 10kg")).toBeInTheDocument());
+    expect(screen.getByText("Priya")).toBeInTheDocument();
+    expect(screen.queryByText(/Restaurant Only/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Add to Cart$/i }));
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Add to Cart \(BAG\)/i }));
+    await waitFor(() =>
+      expect(postSpy).toHaveBeenCalledWith("/api/customer/supply-cart/items", { productId: 201, quantity: 1 })
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Open Tiffzy Cart \(1 items\)/i }));
+    fireEvent.click(screen.getByRole("link", { name: /Proceed to Unified Checkout/i }));
+
+    await waitFor(() => expect(screen.getByPlaceholderText(/Enter full delivery address/i)).toBeInTheDocument());
+    fireEvent.change(screen.getByPlaceholderText(/Enter full delivery address/i), {
+      target: { value: "14 Jubilee Hills" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Place Order/i }));
+
+    await waitFor(() =>
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/customer/unified-checkout",
+        expect.objectContaining({
+          deliveryAddress: "14 Jubilee Hills",
+          paymentMode: "CASH_ON_DELIVERY",
+        })
+      )
+    );
+    await waitFor(() => expect(screen.getByText(/CSUP-11/)).toBeInTheDocument());
   });
 });
